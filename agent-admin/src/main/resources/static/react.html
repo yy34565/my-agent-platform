@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>my-agent · ReAct 自主智能体执行轨迹</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Microsoft YaHei", sans-serif; margin: 0; padding: 24px; background: #f6f7f9; color: #1f2329; }
+  .wrap { max-width: 900px; margin: 0 auto; background: #fff; border: 1px solid #e5e6eb; border-radius: 12px; padding: 20px 24px; }
+  h1 { font-size: 18px; margin: 0 0 6px; font-weight: 600; }
+  .sub { color: #86909c; font-size: 12px; margin-bottom: 14px; }
+  .row { display: flex; gap: 10px; margin-bottom: 10px; align-items: center; }
+  input, select, button, textarea { font-size: 14px; padding: 9px 12px; border-radius: 8px; border: 1px solid #dcdfe6; outline: none; font-family: inherit; }
+  textarea { width: 100%; min-height: 62px; resize: vertical; }
+  select { width: 220px; background: #fff; }
+  input[type=number] { width: 90px; }
+  button { background: #165dff; color: #fff; border: none; cursor: pointer; }
+  button:hover { background: #0e42d2; }
+  button.stop { background: #f53f3f; }
+  .toggle { display: flex; align-items: center; gap: 5px; font-size: 13px; white-space: nowrap; color: #4e5969; }
+  .bar { display: flex; gap: 16px; align-items: center; font-size: 12px; color: #86909c; margin: 10px 0; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #00b42a; margin-right: 5px; }
+  .dot.off { background: #c9cdd4; }
+  #output { min-height: 240px; border: 1px solid #e5e6eb; border-radius: 8px; padding: 14px 16px; line-height: 1.75; font-size: 14px; }
+  .trace { background: #f2f5ff; border-left: 3px solid #165dff; border-radius: 4px; padding: 6px 12px; margin: 0 0 8px; color: #1d4ed8; font-size: 13px; white-space: pre-wrap; }
+  .report { white-space: pre-wrap; font-size: 14px; padding: 4px 0; }
+  .meta { color: #86909c; font-size: 12px; margin-top: 10px; line-height: 1.7; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>my-agent · ReAct 自主智能体执行轨迹</h1>
+  <div class="sub">Planner 任务拆解 → ReAct 工具执行 → Reflector 反思验收 → Summarizer 事实汇总</div>
+  <textarea id="task">查询北京现在的天气，再计算 10000 元按年利率 3.5% 存 2 年的单利利息，最后把两条信息合并成一句简短结论</textarea>
+  <div class="row">
+    <select id="modelId">
+      <option value="3">DeepSeek-V3 (deepseek-chat)</option>
+      <option value="4">DeepSeek-R1 (deepseek-reasoner)</option>
+    </select>
+    <span style="font-size:13px;color:#4e5969">最大步数</span>
+    <input id="maxSteps" type="number" min="1" max="10" value="6">
+    <label class="toggle"><input type="checkbox" id="useTools" checked> 启用工具与技能</label>
+    <button id="send">开始自主执行</button>
+    <button id="stop" class="stop" disabled>停止</button>
+  </div>
+  <div class="bar">
+    <span><span id="dot" class="dot off"></span><span id="status">空闲</span></span>
+    <span id="chunks">数据帧：0</span>
+    <span id="pings">心跳帧：0</span>
+    <span id="cost">耗时：-</span>
+  </div>
+  <div id="output">点击「开始自主执行」，观察智能体如何自己拆解目标、调用工具并校验结果……</div>
+  <div class="meta">默认任务需要跨多个工具协作：天气查询（Open-Meteo）+ 单利计算（本地 @Tool）。整个过程由后端自动规划、执行、反思与收敛，前端只负责把轨迹实时渲染出来。</div>
+</div>
+<script>
+let es = null, start = 0, chunkCount = 0, pingCount = 0, lineBuf = '', lastTrace = null, lastReport = null;
+const $ = id => document.getElementById(id);
+function setStatus(text, active) {
+  $('status').textContent = text;
+  $('dot').className = 'dot' + (active ? '' : ' off');
+}
+function handleLine(line) {
+  const raw = line.replace(/\r$/, '');
+  if (!raw.trim() || raw.trim() === '---') return;
+  if (raw.startsWith('>')) {
+    if (raw.includes('**[')) {
+      lastTrace = document.createElement('div');
+      lastTrace.className = 'trace';
+      $('output').appendChild(lastTrace);
+      lastReport = null;
+    }
+    if (!lastTrace) {
+      lastTrace = document.createElement('div');
+      lastTrace.className = 'trace';
+      $('output').appendChild(lastTrace);
+    }
+    lastTrace.textContent += raw.replace(/^>\s?/, '').replace(/\*\*/g, '') + '\n';
+    $('output').scrollTop = $('output').scrollHeight;
+  } else {
+    if (!lastReport || lastTrace) {
+      lastReport = document.createElement('div');
+      lastReport.className = 'report';
+      $('output').appendChild(lastReport);
+      lastTrace = null;
+    }
+    lastReport.textContent += raw + '\n';
+    $('output').scrollTop = $('output').scrollHeight;
+  }
+}
+function appendChunk(text) {
+  lineBuf += text;
+  let idx;
+  while ((idx = lineBuf.indexOf('\n')) >= 0) {
+    handleLine(lineBuf.slice(0, idx));
+    lineBuf = lineBuf.slice(idx + 1);
+  }
+}
+$('send').onclick = () => {
+  if (es) es.close();
+  const task = $('task').value.trim();
+  if (!task) return;
+  chunkCount = 0; pingCount = 0; lineBuf = ''; lastTrace = null; lastReport = null; start = Date.now();
+  $('output').textContent = '';
+  $('chunks').textContent = '数据帧：0';
+  $('pings').textContent = '心跳帧：0';
+  $('cost').textContent = '-';
+  $('send').disabled = true; $('stop').disabled = false;
+  setStatus('自主执行中…', true);
+  const url = '/api/react/stream?task=' + encodeURIComponent(task)
+      + '&modelId=' + $('modelId').value
+      + '&maxSteps=' + $('maxSteps').value
+      + '&useTools=' + $('useTools').checked;
+  es = new EventSource(url);
+  es.addEventListener('message', e => {
+    const d = JSON.parse(e.data);
+    if (d.type === 'message') {
+      appendChunk(d.content);
+      $('chunks').textContent = '数据帧：' + (++chunkCount);
+    } else if (d.type === 'heartbeat') {
+      $('pings').textContent = '心跳帧：' + (++pingCount);
+    } else if (d.type === 'done') {
+      if (lineBuf) handleLine(lineBuf);
+      $('cost').textContent = '耗时：' + ((Date.now() - start) / 1000).toFixed(1) + 's';
+      setStatus('已完成', false);
+      es.close(); finish();
+    } else if (d.type === 'error') {
+      appendChunk('\n[错误] ' + d.content);
+      setStatus('出错', false);
+      es.close(); finish();
+    }
+  });
+  es.onerror = () => {
+    if (es && es.readyState === EventSource.CLOSED) return;
+    es.close();
+    setStatus('连接异常，已停止', false);
+    finish();
+  };
+};
+$('stop').onclick = () => {
+  if (es) es.close();
+  setStatus('已手动停止', false);
+  finish();
+};
+function finish() { $('send').disabled = false; $('stop').disabled = true; es = null; }
+</script>
+<script>
+if (location.search.includes('embed=1')) {
+  const s = document.createElement('style');
+  s.textContent = 'body{padding:16px 20px;background:transparent}.wrap{max-width:none;border:0;padding:0;background:transparent}h1,.sub{display:none}';
+  document.head.appendChild(s);
+}
+</script>
+</body>
+</html>

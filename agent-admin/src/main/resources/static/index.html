@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>my-agent · 自主智能体控制台</title>
+<style>
+  :root {
+    --bg: #f5f7fb; --card: #ffffff; --line: #e2e8f0; --text: #1e293b;
+    --muted: #64748b; --blue: #2563eb; --blue-soft: #eff6ff; --green: #059669;
+    --green-soft: #ecfdf5; --amber: #d97706; --amber-soft: #fffbeb;
+    --purple: #7c3aed; --purple-soft: #f5f3ff; --teal: #0d9488;
+    --teal-soft: #f0fdfa; --sidebar: #ffffff; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-size: 14px; -webkit-font-smoothing: antialiased; }
+  .app { display: flex; min-height: 100vh; }
+
+  /* 左侧导航 */
+  .sidebar { width: 232px; flex: 0 0 232px; background: var(--sidebar);
+    border-right: 1px solid var(--line); display: flex; flex-direction: column;
+    position: sticky; top: 0; height: 100vh; }
+  .brand { padding: 22px 20px 18px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 11px; }
+  .brand-mark { width: 36px; height: 36px; border-radius: 10px; background: var(--blue);
+    display: flex; align-items: center; justify-content: center; flex: 0 0 36px; }
+  .brand-mark svg { width: 20px; height: 20px; stroke: #fff; fill: none; stroke-width: 1.8; }
+  .brand-name { font-size: 16px; font-weight: 600; letter-spacing: .2px; }
+  .brand-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .nav-label { font-size: 11px; color: #94a3b8; letter-spacing: .8px; padding: 20px 20px 8px; }
+  .nav { padding: 0 12px; flex: 1; }
+  .nav a { display: flex; align-items: center; gap: 11px; padding: 10px 12px; margin-bottom: 3px;
+    border-radius: 8px; color: #475569; text-decoration: none; font-size: 13.5px;
+    cursor: pointer; transition: background .15s, color .15s; }
+  .nav a:hover { background: #f1f5f9; color: var(--text); }
+  .nav a.active { background: var(--blue-soft); color: var(--blue); font-weight: 500; }
+  .nav a svg { width: 17px; height: 17px; fill: none; stroke: currentColor;
+    stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 17px; }
+  .nav a .tag { margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 999px;
+    background: #f1f5f9; color: #64748b; }
+  .nav a.active .tag { background: #dbeafe; color: var(--blue); }
+  .side-foot { padding: 14px 20px; border-top: 1px solid var(--line);
+    font-size: 11.5px; color: var(--muted); line-height: 1.7; }
+
+  /* 右侧主区 */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .topbar { height: 62px; background: var(--card); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 28px;
+    position: sticky; top: 0; z-index: 10; }
+  .top-title { font-size: 16px; font-weight: 600; }
+  .top-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .top-right { display: flex; align-items: center; gap: 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+    padding: 5px 11px; border-radius: 999px; background: var(--green-soft); color: var(--green); }
+  .pill.off { background: #fef2f2; color: #dc2626; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .btn { font-family: inherit; font-size: 12.5px; padding: 7px 13px; border-radius: 7px;
+    border: 1px solid var(--line); background: #fff; color: var(--text); cursor: pointer; }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.primary:hover { background: #1d4ed8; color: #fff; }
+
+  .content { padding: 24px 28px 32px; flex: 1; }
+  .view { display: none; }
+  .view.active { display: block; }
+  .frame-wrap { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    overflow: hidden; height: calc(100vh - 62px - 48px); min-height: 620px; }
+  iframe { width: 100%; height: 100%; border: 0; display: block; }
+
+  /* 总览 */
+  .hero { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 24px 26px; margin-bottom: 18px; display: flex; justify-content: space-between;
+    align-items: center; gap: 20px; flex-wrap: wrap; }
+  .hero h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+  .hero p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; max-width: 720px; }
+  .hero-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+  .section-title { font-size: 14px; font-weight: 600; margin: 24px 0 12px; display: flex;
+    align-items: center; gap: 8px; }
+  .section-title::before { content: ""; width: 3px; height: 14px; border-radius: 2px; background: var(--blue); }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 15px 16px; }
+  .kpi-label { font-size: 12px; color: var(--muted); }
+  .kpi-val { font-size: 25px; font-weight: 600; margin-top: 6px; line-height: 1.2; }
+  .kpi-val small { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 4px; }
+  .kpi-foot { font-size: 11px; color: #94a3b8; margin-top: 5px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); gap: 13px; }
+  .cap { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 17px 18px; cursor: pointer; transition: transform .15s, border-color .15s, box-shadow .15s; }
+  .cap:hover { transform: translateY(-2px); border-color: #bfdbfe; box-shadow: 0 6px 18px rgba(37,99,235,.07); }
+  .cap-head { display: flex; align-items: center; gap: 10px; margin-bottom: 9px; }
+  .cap-icon { width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center;
+    justify-content: center; flex: 0 0 32px; }
+  .cap-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor;
+    stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .cap-title { font-size: 14px; font-weight: 600; }
+  .cap-desc { font-size: 12.5px; color: var(--muted); line-height: 1.65; }
+  .cap-more { font-size: 11.5px; color: var(--blue); margin-top: 11px; }
+  .i-blue { background: var(--blue-soft); color: var(--blue); }
+  .i-green { background: var(--green-soft); color: var(--green); }
+  .i-purple { background: var(--purple-soft); color: var(--purple); }
+  .i-teal { background: var(--teal-soft); color: var(--teal); }
+  .i-amber { background: var(--amber-soft); color: var(--amber); }
+
+  .flow { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 18px 20px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .flow-node { border: 1px solid var(--line); border-radius: 7px; padding: 7px 12px;
+    font-size: 12px; color: #334155; background: #f8fafc; }
+  .flow-arrow { color: #94a3b8; font-size: 14px; }
+  .notice { margin-top: 14px; font-size: 12px; color: var(--muted); line-height: 1.7; }
+  .grid2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 13px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 17px 18px; }
+  .panel h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
+  .list { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip { font-size: 12px; padding: 5px 10px; border-radius: 999px; background: #f1f5f9;
+    color: #475569; border: 1px solid var(--line); }
+  .chip.b { background: var(--blue-soft); color: var(--blue); border-color: #dbeafe; }
+  .chip.g { background: var(--green-soft); color: var(--green); border-color: #d1fae5; }
+  .chip.t { background: var(--teal-soft); color: var(--teal); border-color: #ccfbf1; }
+  .kv { display: flex; justify-content: space-between; padding: 8px 0;
+    border-bottom: 1px solid #f1f5f9; font-size: 12.5px; }
+  .kv:last-child { border-bottom: 0; }
+  .kv span:first-child { color: var(--muted); }
+  @media (max-width: 900px) {
+    .sidebar { width: 64px; flex-basis: 64px; }
+    .brand-name, .brand-sub, .nav-label, .nav a span:not(.tag), .nav a .tag, .side-foot { display: none; }
+    .nav a { justify-content: center; padding: 11px 0; }
+    .grid2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">my-agent</div>
+        <div class="brand-sub">自主智能体控制台</div>
+      </div>
+    </div>
+    <div class="nav-label">工作台</div>
+    <nav class="nav" id="nav">
+      <a data-view="overview" class="active">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <span>总览仪表盘</span>
+      </a>
+      <a data-view="chat">
+        <svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.4 8.4 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z"/></svg>
+        <span>智能对话</span><span class="tag">SSE</span>
+      </a>
+      <a data-view="tools">
+        <svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.9-.6-.6-2.9z"/></svg>
+        <span>工具与技能</span><span class="tag" id="nav-tools-count">—</span>
+      </a>
+      <a data-view="mcp">
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.8 7.8 10.8 15.7M16.2 7.8 13.2 15.7M8.5 6h7"/></svg>
+        <span>MCP 接入</span><span class="tag" id="nav-mcp-count">—</span>
+      </a>
+      <a data-view="react">
+        <svg viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>ReAct 自主执行</span>
+      </a>
+      <a data-view="graph">
+        <svg viewBox="0 0 24 24"><rect x="2" y="9" width="5" height="6" rx="1"/><rect x="17" y="3" width="5" height="6" rx="1"/><rect x="17" y="15" width="5" height="6" rx="1"/><path d="M7 12h5v-6h5M12 12v6h5"/></svg>
+        <span>工作流图引擎</span>
+      </a>
+    </nav>
+    <div class="side-foot">Spring Boot 3.5 · WebFlux<br>Spring AI · MySQL 8.0</div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div>
+        <div class="top-title" id="top-title">总览仪表盘</div>
+        <div class="top-sub" id="top-sub">项目核心能力、运行状态与一键入口</div>
+      </div>
+      <div class="top-right">
+        <span class="pill" id="health-pill"><span class="dot"></span><span id="health-text">检测中…</span></span>
+        <button class="btn" id="btn-refresh">刷新数据</button>
+      </div>
+    </header>
+
+    <div class="content">
+      <!-- 总览 -->
+      <section class="view active" id="view-overview">
+        <div class="hero">
+          <div>
+            <h2>自主智能体开发与管理平台</h2>
+            <p>基于 Spring AI 从零构建：策略模式多模型工厂、WebFlux SSE 流式输出与心跳保活、静态 <code>@Tool</code> 与 <code>SKILL.md</code> 双轨工具、MCP 外部生态接入、多轮会话记忆、ReAct 自主执行器与工作流图引擎。</p>
+          </div>
+          <div class="hero-actions">
+            <button class="btn primary" data-go="chat">开始对话</button>
+            <button class="btn" data-go="react">跑一次 ReAct</button>
+            <button class="btn" data-go="graph">查看工作流</button>
+          </div>
+        </div>
+
+        <div class="section-title">实时运行指标</div>
+        <div class="kpis">
+          <div class="kpi"><div class="kpi-label">可用模型</div><div class="kpi-val" id="k-models">—<small>个</small></div><div class="kpi-foot">策略模式动态工厂</div></div>
+          <div class="kpi"><div class="kpi-label">@Tool 静态工具</div><div class="kpi-val" id="k-tools">—<small>个</small></div><div class="kpi-foot">MethodToolCallbackProvider</div></div>
+          <div class="kpi"><div class="kpi-label">SKILL.md 技能</div><div class="kpi-val" id="k-skills">—<small>个</small></div><div class="kpi-foot">2 秒增量热加载</div></div>
+          <div class="kpi"><div class="kpi-label">MCP 外部工具</div><div class="kpi-val" id="k-mcp">—<small>个</small></div><div class="kpi-foot">stdio / SSE / HTTP</div></div>
+          <div class="kpi"><div class="kpi-label">会话 / 消息</div><div class="kpi-val" id="k-conv">—<small>条</small></div><div class="kpi-foot">MySQL 多轮记忆</div></div>
+          <div class="kpi"><div class="kpi-label">工作流模板</div><div class="kpi-val" id="k-graph">—<small>个</small></div><div class="kpi-foot">DAG + 检查点回溯</div></div>
+        </div>
+
+        <div class="section-title">功能模块</div>
+        <div class="cards">
+          <div class="cap" data-go="chat">
+            <div class="cap-head"><div class="cap-icon i-blue"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.4 8.4 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z"/></svg></div><div class="cap-title">智能对话</div></div>
+            <div class="cap-desc">SSE 逐 token 输出、15s 心跳保活、模型热切换、工具开关与 MySQL 多轮会话记忆。</div>
+            <div class="cap-more">进入工作台 →</div>
+          </div>
+          <div class="cap" data-go="tools">
+            <div class="cap-head"><div class="cap-icon i-green"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.9-.6-.6-2.9z"/></svg></div><div class="cap-title">工具与技能</div></div>
+            <div class="cap-desc">统一查看 @Tool 静态工具、Markdown 动态技能与 MCP 外部工具，验证三轨合流。</div>
+            <div class="cap-more">查看能力清单 →</div>
+          </div>
+          <div class="cap" data-go="mcp">
+            <div class="cap-head"><div class="cap-icon i-teal"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.5 6h7M7.8 7.8l2.8 7.9M16.2 7.8l-2.8 7.9"/></svg></div><div class="cap-title">MCP 客户端接入</div></div>
+            <div class="cap-desc">动态管理外部 Python MCP Server，握手发现工具、直接调用并在对话中自动触发。</div>
+            <div class="cap-more">管理连接 →</div>
+          </div>
+          <div class="cap" data-go="react">
+            <div class="cap-head"><div class="cap-icon i-purple"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></div><div class="cap-title">ReAct 自主执行</div></div>
+            <div class="cap-desc">Planner 拆解、ReAct 工具执行、Reflector 验收与 Summarizer 汇总，带防爆护栏。</div>
+            <div class="cap-more">运行复合任务 →</div>
+          </div>
+          <div class="cap" data-go="graph">
+            <div class="cap-head"><div class="cap-icon i-amber"><svg viewBox="0 0 24 24"><rect x="2" y="9" width="5" height="6" rx="1"/><rect x="17" y="3" width="5" height="6" rx="1"/><rect x="17" y="15" width="5" height="6" rx="1"/><path d="M7 12h5v-6h5M12 12v6h5"/></svg></div><div class="cap-title">工作流图引擎</div></div>
+            <div class="cap-desc">DAG 可视化、SpEL 条件分支、人工审批挂起、最大步数熔断与检查点时间旅行。</div>
+            <div class="cap-more">编排流程 →</div>
+          </div>
+          <div class="cap" data-go="tools">
+            <div class="cap-head"><div class="cap-icon i-blue"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></div><div class="cap-title">能力清单与架构</div></div>
+            <div class="cap-desc">所有工具最终统一实现 ToolCallback 接口，注入同一份 ChatOptions，对模型透明。</div>
+            <div class="cap-more">查看技术细节 →</div>
+          </div>
+        </div>
+
+        <div class="section-title">核心链路</div>
+        <div class="flow">
+          <span class="flow-node">MySQL 模型配置</span><span class="flow-arrow">→</span>
+          <span class="flow-node">AiModelFactory 策略工厂</span><span class="flow-arrow">→</span>
+          <span class="flow-node">ToolCallback[] 三轨合流</span><span class="flow-arrow">→</span>
+          <span class="flow-node">Flux SSE + 15s 心跳</span><span class="flow-arrow">→</span>
+          <span class="flow-node">会话记忆落库</span>
+        </div>
+        <p class="notice">提示：所有页面均直连本机后端 <code>http://localhost:8081</code>，无需额外构建步骤；若修改 Java 代码，请在 IDEA 中重新运行 <code>MyAgentApplication</code>。</p>
+      </section>
+
+      <!-- 智能对话 -->
+      <section class="view" id="view-chat">
+        <div class="frame-wrap"><iframe data-src="chat.html?embed=1" title="智能对话"></iframe></div>
+      </section>
+
+      <!-- 工具与技能 -->
+      <section class="view" id="view-tools">
+        <div class="hero" style="margin-bottom:16px">
+          <div>
+            <h2>三轨工具体系</h2>
+            <p><code>@Tool</code> 静态工具、<code>SKILL.md</code> 动态技能、MCP 外部工具最终都实现 <code>ToolCallback</code>，在 <code>ChatServiceImpl.buildChatOptions()</code> 里统一注入 <code>ChatOptions</code>，模型无需感知能力来源。</p>
+          </div>
+          <div class="hero-actions">
+            <button class="btn primary" id="btn-refresh-skills">刷新技能目录</button>
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="panel">
+            <h3>@Tool 静态工具</h3>
+            <div class="list" id="list-tools"><span class="chip">加载中…</span></div>
+            <div class="notice">由 <code>MethodToolCallbackProvider</code> 扫描 <code>BaseTool</code> Bean 自动注册，修改需重新编译。</div>
+          </div>
+          <div class="panel">
+            <h3>MCP 外部工具</h3>
+            <div class="list" id="list-mcp-tools"><span class="chip">加载中…</span></div>
+            <div class="notice">来自独立 Python MCP Server，通过 <code>SyncMcpToolCallbackProvider</code> 转换，可前往「MCP 接入」管理连接。</div>
+          </div>
+        </div>
+        <div class="panel" style="margin-top:13px">
+          <h3>SKILL.md 动态技能</h3>
+          <div class="list" id="list-skills"><span class="chip">加载中…</span></div>
+          <div class="notice">来源：<code>D:/my-agent/skills/</code>，<code>SkillRegistry</code> 每 2 秒按「修改时间:文件大小」指纹增量热加载，无需重启。</div>
+        </div>
+        <div class="panel" style="margin-top:13px">
+          <h3>当前可用模型</h3>
+          <div class="list" id="list-models"><span class="chip">加载中…</span></div>
+        </div>
+      </section>
+
+      <!-- MCP -->
+      <section class="view" id="view-mcp">
+        <div class="frame-wrap"><iframe data-src="mcp.html?embed=1" title="MCP 客户端接入"></iframe></div>
+      </section>
+
+      <!-- ReAct -->
+      <section class="view" id="view-react">
+        <div class="frame-wrap"><iframe data-src="react.html?embed=1" title="ReAct 自主执行"></iframe></div>
+      </section>
+
+      <!-- 工作流 -->
+      <section class="view" id="view-graph">
+        <div class="frame-wrap"><iframe data-src="graph.html?embed=1" title="工作流图引擎"></iframe></div>
+      </section>
+    </div>
+  </div>
+</div>
+<script>
+const TITLES = {
+  overview: ['总览仪表盘', '项目核心能力、运行状态与一键入口'],
+  chat: ['智能对话', 'SSE 流式输出 · 工具与技能 · 多轮会话记忆'],
+  tools: ['工具与技能', '@Tool / SKILL.md / MCP 三轨统一能力清单'],
+  mcp: ['MCP 客户端接入', '连接外部 MCP Server，发现并调用跨进程工具'],
+  react: ['ReAct 自主执行', '规划 → 执行 → 反思 → 汇总，带安全护栏'],
+  graph: ['工作流图引擎', 'DAG 编排 · 条件路由 · 人工审批 · 检查点回溯']
+};
+let loadedFrames = {};
+
+function switchView(name) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.querySelectorAll('#nav a').forEach(a => a.classList.remove('active'));
+  const view = document.getElementById('view-' + name);
+  if (view) view.classList.add('active');
+  const link = document.querySelector('#nav a[data-view="' + name + '"]');
+  if (link) link.classList.add('active');
+  document.getElementById('top-title').textContent = TITLES[name][0];
+  document.getElementById('top-sub').textContent = TITLES[name][1];
+  const frame = view && view.querySelector('iframe');
+  if (frame && !loadedFrames[frame.dataset.src]) {
+    frame.src = frame.dataset.src;
+    loadedFrames[frame.dataset.src] = true;
+  }
+  if (name === 'overview' || name === 'tools') loadDashboard();
+}
+
+document.getElementById('nav').addEventListener('click', e => {
+  const a = e.target.closest('a[data-view]');
+  if (a) switchView(a.dataset.view);
+});
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-go]');
+  if (el) switchView(el.dataset.go);
+});
+document.getElementById('btn-refresh').addEventListener('click', loadDashboard);
+document.getElementById('btn-refresh-skills').addEventListener('click', async () => {
+  await fetch('/api/skills/refresh', { method: 'POST' });
+  loadDashboard();
+});
+
+async function getJson(url) {
+  const r = await fetch(url);
+  return r.json();
+}
+function setText(id, value) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = value;
+}
+function chips(container, items, cls) {
+  const el = document.getElementById(container);
+  if (!el) return;
+  el.innerHTML = items.length
+    ? items.map(x => '<span class="chip ' + (cls || '') + '">' + x + '</span>').join('')
+    : '<span class="chip">暂无数据</span>';
+}
+
+async function loadDashboard() {
+  try {
+    const health = await getJson('/api/health');
+    const pill = document.getElementById('health-pill');
+    if (health.status === 'UP') {
+      pill.classList.remove('off');
+      setText('health-text', '服务在线 · :8081');
+    } else {
+      pill.classList.add('off');
+      setText('health-text', '服务异常');
+    }
+  } catch (e) {
+    document.getElementById('health-pill').classList.add('off');
+    setText('health-text', '服务未连接');
+  }
+
+  const [models, tools, skills, mcpTools, conversations, templates, servers] = await Promise.all([
+    getJson('/api/models').catch(() => ({ data: [] })),
+    getJson('/api/tools').catch(() => ({ data: [] })),
+    getJson('/api/skills').catch(() => ({ data: [] })),
+    getJson('/api/mcp/tools').catch(() => ({ data: [] })),
+    getJson('/api/conversations').catch(() => ({ data: [] })),
+    getJson('/api/graph/templates').catch(() => ({ data: [] })),
+    getJson('/api/mcp/servers').catch(() => ({ data: [] }))
+  ]);
+
+  const mList = models.data || [], tList = tools.data || [], sList = skills.data || [];
+  const mtList = mcpTools.data || [], cList = conversations.data || [], gList = templates.data || [];
+
+  const kpi = (id, n, unit) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = n + '<small>' + unit + '</small>';
+  };
+  kpi('k-models', mList.length, '个');
+  kpi('k-tools', tList.length, '个');
+  kpi('k-skills', sList.length, '个');
+  kpi('k-mcp', mtList.length, '个');
+  kpi('k-conv', cList.length, '个会话');
+  kpi('k-graph', gList.length, '个');
+  setText('nav-tools-count', tList.length + sList.length);
+  setText('nav-mcp-count', mtList.length);
+
+  chips('list-tools', tList, 'b');
+  chips('list-mcp-tools', mtList.map(x => x.name), 't');
+  chips('list-skills', sList.map(x => (x.displayName || x.name) + ' [' + (x.scriptType || 'SOP') + ']'), 'g');
+  chips('list-models', mList.map(x => x.name + ' · ' + x.model));
+}
+loadDashboard();
+</script>
+</body>
+</html>

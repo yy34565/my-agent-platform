@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>my-agent · SSE 流式对话 + 工具 + 动态技能 + 会话记忆</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Microsoft YaHei", sans-serif; margin: 0; padding: 24px; background: #f6f7f9; color: #1f2329; }
+  .wrap { max-width: 860px; margin: 0 auto; background: #fff; border: 1px solid #e5e6eb; border-radius: 12px; padding: 20px 24px; }
+  h1 { font-size: 18px; margin: 0 0 6px; font-weight: 600; }
+  .sub { color: #86909c; font-size: 12px; margin-bottom: 14px; }
+  .panel { border-radius: 8px; padding: 8px 12px; font-size: 12px; margin-bottom: 8px; line-height: 1.7; }
+  .panel.tools { background: #f2f5ff; border: 1px solid #dbe4ff; color: #1d4ed8; }
+  .panel.skills { background: #f0faf5; border: 1px solid #c9eedd; color: #0a7a4b; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+  .chip { font-size: 12px; padding: 5px 10px; border: 1px solid #e5e6eb; border-radius: 999px; background: #fafbfc; cursor: pointer; color: #4e5969; }
+  .chip:hover { border-color: #165dff; color: #165dff; }
+  .row { display: flex; gap: 10px; margin-bottom: 10px; align-items: center; }
+  select, input, button { font-size: 14px; padding: 9px 12px; border-radius: 8px; border: 1px solid #dcdfe6; outline: none; }
+  select { width: 200px; background: #fff; }
+  input[type=text] { flex: 1; }
+  button { background: #165dff; color: #fff; border: none; cursor: pointer; }
+  button:hover { background: #0e42d2; }
+  button.stop { background: #f53f3f; }
+  button.mini { background: #0a7a4b; font-size: 12px; padding: 6px 10px; }
+  button.blue { background: #165dff; }
+  button.danger { background: #f53f3f; }
+  .toggle { display: flex; align-items: center; gap: 5px; font-size: 13px; white-space: nowrap; color: #4e5969; }
+  .bar { display: flex; gap: 16px; align-items: center; font-size: 12px; color: #86909c; margin: 10px 0; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #00b42a; margin-right: 5px; }
+  .dot.off { background: #c9cdd4; }
+  #answer { min-height: 220px; max-height: 460px; overflow: auto; border: 1px solid #e5e6eb; border-radius: 8px; padding: 14px 16px; line-height: 1.75; white-space: pre-wrap; font-size: 14px; }
+  .meta { color: #86909c; font-size: 12px; margin-top: 10px; line-height: 1.7; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>my-agent · SSE 流式对话 + 工具 + 动态技能 + 会话记忆</h1>
+  <div class="sub">chatModel.stream() + Flux&lt;ServerSentEvent&gt; + 15s 心跳 + @Tool + SKILL.md 热加载 + MySQL 多轮上下文</div>
+  <div class="panel tools" id="toolList">正在读取 @Tool 工具…</div>
+  <div class="panel skills" id="skillList">正在读取动态技能… <button class="mini" onclick="loadSkills()">刷新技能</button></div>
+  <div class="row">
+    <select id="conversationId" style="width:280px"></select>
+    <button class="mini blue" onclick="newConversation()">新建会话</button>
+    <button class="mini danger" onclick="deleteConversation()">删除会话</button>
+    <span class="sub" style="margin:0">选中会话后自动携带历史消息并落库</span>
+  </div>
+  <div class="chips">
+    <span class="chip" onclick="ask('计算 10000 元按年利率 3.5% 存 2 年的单利利息是多少？')">@Tool 单利计算</span>
+    <span class="chip" onclick="ask('北京现在天气怎么样？')">@Tool 天气查询</span>
+    <span class="chip" onclick="ask('现在几点了？今天是星期几？')">技能：实时时间</span>
+    <span class="chip" onclick="ask('标的额 15 万元的民事诉讼案件受理费是多少？')">技能：诉讼费计算</span>
+  </div>
+  <div class="row">
+    <select id="modelId">
+      <option value="3">DeepSeek-V3 (deepseek-chat)</option>
+      <option value="4">DeepSeek-R1 (deepseek-reasoner)</option>
+      <option value="1">通义千问 Plus (需账户正常)</option>
+      <option value="2">通义千问 Turbo (需账户正常)</option>
+    </select>
+    <input id="message" type="text" placeholder="输入问题" value="我叫小明，请记住这个名字">
+    <label class="toggle"><input type="checkbox" id="useTools" checked> 启用工具与技能</label>
+    <button id="send">发送</button>
+    <button id="stop" class="stop" disabled>停止</button>
+  </div>
+  <div class="bar">
+    <span><span id="dot" class="dot off"></span><span id="status">空闲</span></span>
+    <span id="chunks">数据帧：0</span>
+    <span id="pings">心跳帧：0</span>
+    <span id="cost">耗时：-</span>
+  </div>
+  <div id="answer">回答会在这里逐字出现……</div>
+  <div class="meta">验证热加载：直接往 D:/my-agent/skills/ 新增或改动 .md 文件，点上方「刷新技能」即可看到新技能，无需重启服务。<br>验证多轮记忆：先发「我叫小明」，再发「我叫什么名字？」，看模型能否从 MySQL 历史消息中找到答案。</div>
+</div>
+<script>
+let es = null, start = 0, chunkCount = 0, pingCount = 0;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const formatMsg = m => (m.type === 'user' ? '【我】' : '【助手】') + '\n' + m.content;
+
+function loadTools() {
+  fetch('/api/tools').then(r => r.json()).then(d => {
+    $('toolList').textContent = '已自动注册的 @Tool 工具：' + (d.data && d.data.length ? d.data.join('、') : '无');
+  }).catch(() => { $('toolList').textContent = '工具列表读取失败'; });
+}
+function loadSkills() {
+  fetch('/api/skills').then(r => r.json()).then(d => {
+    const list = d.data || [];
+    $('skillList').innerHTML = '热加载的 SKILL.md 技能（' + list.length + '）：'
+      + (list.length ? list.map(s => s.displayName + ' [' + s.scriptType + ']').join('、') : '无')
+      + ' <button class="mini" onclick="loadSkills()">刷新技能</button>';
+  }).catch(() => { $('skillList').textContent = '技能列表读取失败'; });
+}
+function loadConversations(preferId) {
+  fetch('/api/conversations').then(r => r.json()).then(d => {
+    const list = d.data || [];
+    const keep = preferId || $('conversationId').value;
+    $('conversationId').innerHTML = '<option value="">不保存会话（单次问答）</option>'
+      + list.map(c => '<option value="' + c.id + '">' + esc(c.title) + ' (#' + c.id + ')</option>').join('');
+    if (keep && list.some(c => String(c.id) === String(keep))) $('conversationId').value = keep;
+    else if (list.length) $('conversationId').value = list[0].id;
+    loadHistory($('conversationId').value);
+  }).catch(() => { $('conversationId').innerHTML = '<option value="">会话列表读取失败</option>'; });
+}
+function loadHistory(convId) {
+  if (!convId) { $('answer').textContent = '单次问答模式：不保存历史，也不携带上下文。'; return; }
+  fetch('/api/conversations/' + convId + '/messages').then(r => r.json()).then(d => {
+    const list = d.data || [];
+    $('answer').textContent = list.length ? list.map(formatMsg).join('\n\n') : '（新会话，还没有历史消息）';
+  }).catch(() => { $('answer').textContent = '历史消息读取失败'; });
+}
+function refreshConversationTitles() {
+  fetch('/api/conversations').then(r => r.json()).then(d => {
+    const list = d.data || [];
+    const keep = $('conversationId').value;
+    $('conversationId').innerHTML = '<option value="">不保存会话（单次问答）</option>'
+      + list.map(c => '<option value="' + c.id + '">' + esc(c.title) + ' (#' + c.id + ')</option>').join('');
+    if (keep && list.some(c => String(c.id) === String(keep))) $('conversationId').value = keep;
+  }).catch(() => {});
+}
+function newConversation() {
+  fetch('/api/conversations', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({modelId: Number($('modelId').value)})
+  }).then(r => r.json()).then(d => loadConversations(d.data && d.data.id));
+}
+function deleteConversation() {
+  const id = $('conversationId').value;
+  if (!id) return;
+  if (!confirm('确认删除会话 #' + id + ' 及其全部消息？')) return;
+  fetch('/api/conversations/' + id, {method: 'DELETE'}).then(() => loadConversations());
+}
+loadTools(); loadSkills(); loadConversations();
+$('conversationId').onchange = () => loadHistory($('conversationId').value);
+function setStatus(text, active) {
+  $('status').textContent = text;
+  $('dot').className = 'dot' + (active ? '' : ' off');
+}
+function ask(text) { $('message').value = text; $('send').click(); }
+$('send').onclick = async () => {
+  if (es) es.close();
+  const msg = $('message').value.trim();
+  if (!msg) return;
+  const modelId = $('modelId').value;
+  const convId = $('conversationId').value;
+  const useTools = $('useTools').checked;
+  chunkCount = 0; pingCount = 0; start = Date.now();
+  $('chunks').textContent = '数据帧：0';
+  $('pings').textContent = '心跳帧：0';
+  $('cost').textContent = '耗时：-';
+  $('send').disabled = true; $('stop').disabled = false;
+  setStatus('连接中…', true);
+  if (convId) {
+    try {
+      const r = await fetch('/api/conversations/' + convId + '/messages');
+      const d = await r.json();
+      const hist = d.data || [];
+      $('answer').textContent = (hist.length ? hist.map(formatMsg).join('\n\n') + '\n\n' : '') + '【我】' + msg + '\n\n【助手】\n';
+    } catch (e) { $('answer').textContent = '【我】' + msg + '\n\n【助手】\n'; }
+  } else {
+    $('answer').textContent = '';
+  }
+  es = new EventSource('/api/chat/stream?modelId=' + modelId + '&useTools=' + useTools
+      + (convId ? '&conversationId=' + convId : '') + '&message=' + encodeURIComponent(msg));
+  es.addEventListener('message', e => {
+    const d = JSON.parse(e.data);
+    if (d.type === 'message') {
+      $('answer').textContent += d.content;
+      $('answer').scrollTop = $('answer').scrollHeight;
+      $('chunks').textContent = '数据帧：' + (++chunkCount);
+      setStatus('生成中…', true);
+    } else if (d.type === 'done') {
+      $('cost').textContent = '耗时：' + ((Date.now() - start) / 1000).toFixed(1) + 's';
+      setStatus('已完成', false);
+      es.close(); finish(); refreshConversationTitles();
+    } else if (d.type === 'heartbeat') {
+      pingCount++;
+      $('pings').textContent = '心跳帧：' + pingCount;
+    } else if (d.type === 'error') {
+      $('answer').textContent += '\n[错误] ' + d.content;
+      setStatus('出错', false);
+      es.close(); finish();
+    }
+  });
+  es.onerror = () => {
+    if (es && es.readyState === EventSource.CLOSED) return;
+    es.close();
+    setStatus('连接异常，已停止', false);
+    finish();
+  };
+};
+$('stop').onclick = () => {
+  if (es) es.close();
+  setStatus('已手动停止', false);
+  finish();
+};
+function finish() { $('send').disabled = false; $('stop').disabled = true; es = null; }
+</script>
+<script>
+if (location.search.includes('embed=1')) {
+  const s = document.createElement('style');
+  s.textContent = 'body{padding:16px 20px;background:transparent}.wrap{max-width:none;border:0;padding:0;background:transparent}h1,.sub{display:none}';
+  document.head.appendChild(s);
+}
+</script>
+</body>
+</html>

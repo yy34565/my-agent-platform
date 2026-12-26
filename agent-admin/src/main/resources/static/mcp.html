@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>my-agent · MCP 客户端接入</title>
+<style>
+  :root { --bg:#f5f7fb; --card:#fff; --line:#e2e8f0; --text:#1e293b; --muted:#64748b; --blue:#2563eb; --green:#059669; --orange:#d97706; --red:#dc2626; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Microsoft YaHei",-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); }
+  header { background:linear-gradient(90deg,#0f766e,#14b8a6); color:#fff; padding:14px 24px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { margin:0; font-size:19px; font-weight:600; }
+  header span { font-size:12px; opacity:.9; }
+  .wrap { max-width:1220px; margin:18px auto; padding:0 18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:14px; box-shadow:0 1px 3px rgba(15,23,42,.04); }
+  .card h2 { margin:0 0 12px; font-size:15px; }
+  button { font-family:inherit; font-size:13px; border:none; border-radius:6px; padding:7px 12px; background:var(--blue); color:#fff; cursor:pointer; font-weight:500; }
+  button:hover { filter:brightness(1.08); }
+  button.secondary { background:#475569; }
+  button.danger { background:var(--red); }
+  button.tiny { padding:3px 8px; font-size:11px; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  select, textarea, input { font-family:inherit; font-size:13px; border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; }
+  textarea { width:100%; font-family:Consolas,monospace; font-size:12px; min-height:70px; resize:vertical; }
+  pre { background:#0f172a; color:#e2e8f0; border-radius:7px; padding:10px; font-size:12px; white-space:pre-wrap; word-break:break-all; min-height:44px; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; }
+  .b-green { background:#d1fae5; color:#047857; } .b-red { background:#fee2e2; color:#b91c1c; }
+  .b-gray { background:#f1f5f9; color:#475569; } .b-blue { background:#dbeafe; color:#1d4ed8; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .srv { display:flex; justify-content:space-between; align-items:center; border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .srv b { font-size:14px; }
+  .meta { font-size:12px; color:var(--muted); margin-top:4px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; border-bottom:1px solid var(--line); padding:8px 10px; vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  code { font-family:Consolas,monospace; font-size:12px; }
+  .hint { font-size:12px; color:var(--muted); margin:8px 0 0; }
+  #banner { font-size:13px; padding:8px 12px; border-radius:7px; margin-bottom:12px; display:none; }
+  #banner.ok { display:block; background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; }
+  #banner.err { display:block; background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>my-agent · MCP 客户端接入</h1>
+  <span>对标原项目 McpClientManager · 外部进程工具动态接入</span>
+</header>
+<div class="wrap">
+  <div id="banner"></div>
+
+  <div class="card">
+    <h2>① MCP Server 注册与连接</h2>
+    <div class="row" style="margin-bottom:12px">
+      <button onclick="seed()">初始化演示 MCP Server</button>
+      <button class="secondary" onclick="loadAll()">刷新状态</button>
+      <span class="hint" style="margin:0">演示 Server 是独立 Python 进程（stdio JSON-RPC），工具不在 Java 代码里</span>
+    </div>
+    <div id="servers"></div>
+  </div>
+
+  <div class="card">
+    <h2>② 已连接 MCP Server 暴露的工具</h2>
+    <table>
+      <thead><tr><th style="width:180px">工具名</th><th style="width:150px">来源服务</th><th>描述 / 参数</th></tr></thead>
+      <tbody id="toolRows"></tbody>
+    </table>
+    <p class="hint">这些工具与 <code>@Tool</code>、<code>SKILL.md</code> 最终都实现同一个 <code>ToolCallback</code> 接口，统一挂进 <code>ChatOptions</code>。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>③ 直接调用 MCP 工具（绕过模型）</h2>
+      <div class="row" style="margin-bottom:10px">
+        <label>工具</label><select id="toolSelect" style="min-width:220px" onchange="fillSample()"></select>
+      </div>
+      <textarea id="argsJson"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button onclick="callTool()">调用工具</button>
+      </div>
+      <pre id="callResult" style="margin-top:10px">（等待调用）</pre>
+    </div>
+    <div class="card">
+      <h2>④ 在流式对话中让模型自动调用</h2>
+      <p class="hint">连接状态为 connected 后，打开 <a href="/chat.html" target="_blank">chat.html</a>，勾选「启用工具与技能」，直接问：</p>
+      <ul style="font-size:13px;line-height:2">
+        <li>「把 100 美元按参考汇率换算成人民币是多少？」</li>
+        <li>「统计这段文本的字符数和汉字数：工作流图引擎让 Agent 的流程可管控」</li>
+      </ul>
+      <p class="hint">模型会自己选择 <code>mcp_fx_convert</code> / <code>mcp_text_stats</code>，控制台打印 MCP 工具调用日志，回答来自外部 Python 进程。</p>
+      <a href="/chat.html" target="_blank"><button>打开对话页实测</button></a>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TRANSPORT = {1:'SSE', 2:'Streamable HTTP', 3:'Stdio'};
+let servers = [], tools = [];
+const SAMPLES = {
+  mcp_fx_convert: '{"amount":100,"fromCurrency":"USD","toCurrency":"CNY"}',
+  mcp_text_stats: '{"text":"工作流图引擎让 Agent 的流程可管控"}'
+};
+
+function notice(msg, ok=true) {
+  const el = $('banner');
+  el.className = ok ? 'ok' : 'err';
+  el.textContent = msg;
+}
+async function api(path, opts={}) {
+  const res = await fetch(path, { headers:{'Content-Type':'application/json'}, ...opts });
+  const json = await res.json();
+  if (json.code !== 0) throw new Error(json.msg || '请求失败');
+  return json.data;
+}
+function renderServers() {
+  $('servers').innerHTML = servers.length ? servers.map(s => `
+    <div class="srv">
+      <div>
+        <b>${esc(s.name)}</b>
+        <span class="badge ${s.status==='connected'?'b-green':(s.status==='error'?'b-red':'b-gray')}">${esc(s.status)}</span>
+        <span class="badge b-blue">${TRANSPORT[s.transportType] || s.transportType}</span>
+        <div class="meta">${esc(s.description || '')} · 命令: ${esc(s.command || s.endpoint || '')} ${esc((s.args||[]).join(' '))}</div>
+        <div class="meta">能力清单: ${esc((s.capabilities||[]).join(', ') || '（尚未测试连接）')}</div>
+      </div>
+      <div class="row">
+        <button class="tiny" onclick="testServer(${s.id})">测试连接</button>
+        <button class="tiny secondary" onclick="disconnect(${s.id})">断开</button>
+      </div>
+    </div>`).join('') : '<p class="hint">尚无 MCP Server，点「初始化演示 MCP Server」。</p>';
+}
+function renderTools() {
+  $('toolRows').innerHTML = tools.length ? tools.map(t => `
+    <tr>
+      <td><code>${esc(t.name)}</code></td>
+      <td>${esc(t.server)}</td>
+      <td>${esc(t.description || '')}<div class="meta">inputSchema: ${esc(JSON.stringify(t.inputSchema || {}))}</div></td>
+    </tr>`).join('') : '<tr><td colspan="3" class="hint">尚无工具，请先「测试连接」。</td></tr>';
+
+  const sel = $('toolSelect');
+  const prev = sel.value;
+  sel.innerHTML = tools.map(t => `<option value="${esc(t.name)}">${esc(t.name)} (${esc(t.server)})</option>`).join('');
+  if (tools.some(t => t.name === prev)) sel.value = prev;
+  fillSample();
+}
+function fillSample() {
+  $('argsJson').value = SAMPLES[$('toolSelect').value] || '{}';
+}
+async function loadAll() {
+  servers = await api('/api/mcp/servers');
+  tools = await api('/api/mcp/tools');
+  renderServers();
+  renderTools();
+}
+async function seed() {
+  try {
+    const d = await api('/api/mcp/seed', {method:'POST'});
+    notice(d.created ? '已注册演示 MCP Server，请点「测试连接」启动外部 Python 进程' : '演示 MCP Server 已存在，请点「测试连接」');
+    await loadAll();
+  } catch (e) { notice('初始化失败：' + e.message, false); }
+}
+async function testServer(id) {
+  try {
+    const d = await api('/api/mcp/servers/' + id + '/test', {method:'POST'});
+    notice(d.status === 'connected'
+      ? '连接成功：' + d.name + '，发现工具 ' + d.capabilities.join(', ')
+      : '连接失败：' + (d.errorMsg || '未知错误'), d.status === 'connected');
+    await loadAll();
+  } catch (e) { notice('测试失败：' + e.message, false); }
+}
+async function disconnect(id) {
+  try { await api('/api/mcp/servers/' + id + '/disconnect', {method:'POST'}); notice('已断开并释放客户端连接'); await loadAll(); }
+  catch (e) { notice('断开失败：' + e.message, false); }
+}
+async function callTool() {
+  const name = $('toolSelect').value;
+  if (!name) return notice('请先测试连接以获取工具', false);
+  try {
+    const args = JSON.parse($('argsJson').value || '{}');
+    const serverId = servers.find(s => s.status === 'connected')?.id;
+    const text = await api('/api/mcp/servers/' + serverId + '/call', {
+      method:'POST', body:JSON.stringify({toolName:name, arguments:args})
+    });
+    $('callResult').textContent = text;
+    notice('MCP 工具调用成功：' + name);
+  } catch (e) { notice('调用失败：' + e.message, false); $('callResult').textContent = String(e.message); }
+}
+(async function init() { try { await loadAll(); } catch (e) { notice('加载失败：' + e.message, false); } })();
+</script>
+<script>
+if (location.search.includes('embed=1')) {
+  const s = document.createElement('style');
+  s.textContent = 'header{display:none}.wrap{margin:0;padding:16px 20px;max-width:none}';
+  document.head.appendChild(s);
+}
+</script>
+</body>
+</html>

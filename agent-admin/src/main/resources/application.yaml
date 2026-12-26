@@ -1,0 +1,28 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: my-agent
+  # 从用户主目录加载本地密钥文件，不进入项目源码与版本库
+  config:
+    import: optional:file:${user.home}/.my-agent/keys.yaml
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/my_agent?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: root
+    password: ${MYSQL_PASSWORD:123456}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+my-agent:
+  # 动态技能目录：往该目录丢 .md 文件即可热加载为 ToolCallback，无需重启服务
+  skills-dir: D:/my-agent/skills
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: NONE
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+    banner: false

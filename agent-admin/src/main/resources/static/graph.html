@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>my-agent · 工作流图引擎</title>
+<style>
+  :root { --bg:#f5f7fb; --card:#fff; --line:#e2e8f0; --text:#1e293b; --muted:#64748b; --blue:#2563eb; --green:#059669; --orange:#d97706; --red:#dc2626; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Microsoft YaHei",-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); }
+  header { background:linear-gradient(90deg,#1d4ed8,#3b82f6); color:#fff; padding:14px 24px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { margin:0; font-size:19px; font-weight:600; }
+  header span { font-size:12px; opacity:.9; }
+  .wrap { max-width:1360px; margin:18px auto; padding:0 18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:14px; box-shadow:0 1px 3px rgba(15,23,42,.04); }
+  .card h2 { margin:0 0 12px; font-size:15px; display:flex; align-items:center; gap:8px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  label { font-size:13px; color:var(--muted); }
+  select, input, textarea, button { font-family:inherit; font-size:13px; border-radius:6px; border:1px solid #cbd5e1; padding:7px 10px; }
+  textarea { width:100%; font-family:Consolas,monospace; font-size:12px; resize:vertical; min-height:62px; }
+  button { background:var(--blue); color:#fff; border:none; cursor:pointer; font-weight:500; }
+  button:hover { filter:brightness(1.08); }
+  button.secondary { background:#475569; }
+  button.warn { background:var(--orange); }
+  button.tiny { padding:3px 8px; font-size:11px; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .grid { display:grid; grid-template-columns:1.25fr 1fr; gap:14px; }
+  @media (max-width:1000px) { .grid { grid-template-columns:1fr; } }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; }
+  .b-blue { background:#dbeafe; color:#1d4ed8; } .b-green { background:#d1fae5; color:#047857; }
+  .b-orange { background:#fef3c7; color:#b45309; } .b-red { background:#fee2e2; color:#b91c1c; }
+  .b-gray { background:#f1f5f9; color:#475569; }
+  svg { width:100%; height:auto; display:block; }
+  .stat { display:flex; gap:16px; flex-wrap:wrap; font-size:13px; margin-bottom:10px; }
+  .stat div { background:#f8fafc; border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+  .stat b { color:var(--blue); }
+  .cp-list { max-height:320px; overflow:auto; }
+  .cp { border:1px solid var(--line); border-radius:7px; padding:8px 10px; margin-bottom:7px; font-size:12px; }
+  .cp-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; }
+  .cp-snippet { color:var(--muted); font-family:Consolas,monospace; word-break:break-all; font-size:11px; }
+  pre { background:#0f172a; color:#e2e8f0; border-radius:7px; padding:10px; font-size:11px; line-height:1.5; max-height:240px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  .trace { font-size:12px; }
+  .trace-item { border-left:3px solid var(--blue); padding:6px 10px; margin-bottom:6px; background:#f8fafc; border-radius:0 6px 6px 0; }
+  .trace-item b { color:var(--blue); }
+  .hint { font-size:12px; color:var(--muted); margin:6px 0 0; }
+  #banner { font-size:13px; padding:8px 12px; border-radius:7px; margin-bottom:12px; display:none; }
+  #banner.ok { display:block; background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; }
+  #banner.err { display:block; background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; }
+</style>
+</head>
+<body>
+<header>
+  <h1>my-agent · 工作流图引擎（DAG / SpEL 路由 / Checkpoint / 人工审批）</h1>
+  <span>对标原项目 AiGraphEngine · 5 张 ai_graph_* 表</span>
+</header>
+<div class="wrap">
+  <div id="banner"></div>
+
+  <div class="card">
+    <h2>① 初始化与运行控制</h2>
+    <div class="row" style="margin-bottom:10px">
+      <label>场景预设</label>
+      <select id="preset">
+        <option value="large">大额分支（interest=700 → 触发主管复核 + 人工审批）</option>
+        <option value="small">小额分支（interest=120 → 跳过复核直达总结）</option>
+        <option value="loop">有环熔断（needRecalc=true → 回边循环至 maxSteps 熔断）</option>
+      </select>
+      <button class="secondary" onclick="seed()">初始化演示工作流</button>
+      <button id="btnRun" onclick="createAndRun()">创建并自动运行</button>
+      <button class="secondary" onclick="step()" id="btnStep">单步推进</button>
+      <button class="warn" onclick="resume()" id="btnResume">审批通过并继续</button>
+      <label>最大步数 <input id="maxSteps" type="number" value="12" min="1" max="30" style="width:70px"></label>
+      <label>实例 <select id="execSelect" onchange="loadExecution(this.value)"><option value="">-- 选择历史实例 --</option></select></label>
+    </div>
+    <label>初始共享工作区（JSON，SpEL 条件边读取 #interest / #needRecalc）</label>
+    <textarea id="initialState"></textarea>
+    <p class="hint">TOOL 节点支持 <code>{{key}}</code> 占位符从工作区取值；条件边用 SpEL 表达式求值。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>② DAG 执行图 <span id="graphStatus" class="badge b-gray">未运行</span></h2>
+      <div id="dag"></div>
+      <p class="hint">绿色=已完成节点，蓝色=当前执行/待执行，橙色=人工审批挂起，虚线=SpEL 条件边，红色虚线=有环回边。</p>
+    </div>
+    <div class="card">
+      <h2>③ 执行状态与检查点（时间旅行）</h2>
+      <div class="stat" id="stats"></div>
+      <div class="cp-list" id="checkpoints"><p class="hint">尚无检查点，运行后每一步状态快照都会落盘到 ai_graph_checkpoint。</p></div>
+      <h2 style="margin-top:14px">共享工作区 state_data</h2>
+      <pre id="workspace">{}</pre>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>④ 执行轨迹（按检查点展开）</h2>
+    <div class="trace" id="trace"><p class="hint">运行后这里会按节点依次展示每步产出。</p></div>
+  </div>
+</div>
+
+<script>
+const PRESETS = {
+  large: '{"city":"Beijing","principal":10000,"annualRatePercent":3.5,"years":2,"interest":700,"needRecalc":false}',
+  small: '{"city":"Beijing","principal":10000,"annualRatePercent":3.0,"years":1,"interest":120,"needRecalc":false}',
+  loop:  '{"city":"Beijing","principal":10000,"annualRatePercent":3.5,"years":2,"interest":700,"needRecalc":true}'
+};
+let state = { template:null, nodes:[], edges:[], execution:null, checkpoints:[], workspace:{} };
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STATUS_TEXT = {0:'运行中', 1:'等待人工审批', 2:'已完成', 3:'失败/熔断'};
+const STATUS_CLASS = {0:'b-blue', 1:'b-orange', 2:'b-green', 3:'b-red'};
+
+function notice(msg, ok=true) {
+  const el = $('banner');
+  el.className = ok ? 'ok' : 'err';
+  el.textContent = msg;
+}
+async function api(path, opts={}) {
+  const res = await fetch(path, { headers:{'Content-Type':'application/json'}, ...opts });
+  const json = await res.json();
+  if (json.code !== 0) throw new Error(json.msg || '请求失败');
+  return json.data;
+}
+function applySnapshot(data) {
+  if (data.execution) state.execution = data.execution;
+  if (data.checkpoints) state.checkpoints = data.checkpoints;
+  if (data.workspace) state.workspace = data.workspace;
+  if (data.nodes) state.nodes = data.nodes;
+  if (data.edges) state.edges = data.edges;
+  if (data.template) state.template = data.template;
+  render();
+}
+function render() {
+  const ex = state.execution;
+  $('graphStatus').className = 'badge ' + (ex ? STATUS_CLASS[ex.status] : 'b-gray');
+  $('graphStatus').textContent = ex ? STATUS_TEXT[ex.status] : '未运行';
+  $('btnStep').disabled = !ex || (ex.status !== 0 && ex.status !== 1);
+  $('btnResume').disabled = !ex || ex.status !== 1;
+  $('btnRun').disabled = !state.template;
+
+  $('stats').innerHTML = ex ? `
+    <div>实例 ID <b>#${ex.id}</b></div>
+    <div>状态 <b>${STATUS_TEXT[ex.status]}</b></div>
+    <div>当前节点 <b>${esc(ex.currentNodeCode)}</b></div>
+    <div>检查点 <b>${state.checkpoints.length}</b></div>` : '<span class="hint">尚未创建执行实例</span>';
+  $('workspace').textContent = JSON.stringify(state.workspace, null, 2);
+  renderDag();
+  renderCheckpoints();
+  renderTrace();
+}
+
+const POS = {
+  'START':[58,175], 'weather_check':[185,175], 'interest_calc':[330,175],
+  'risk_audit':[480,175], 'high_value_review':[645,85], 'final_summary':[645,255], 'END':[830,175]
+};
+const W = 112, H = 54;
+function renderDag() {
+  const done = new Set(state.checkpoints.map(c => c.nodeCode));
+  const cur = state.execution ? state.execution.currentNodeCode : '';
+  const exStatus = state.execution ? state.execution.status : -1;
+  let svg = `<defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#94a3b8"/></marker>
+    <marker id="arrowLoop" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#dc2626"/></marker>
+  </defs><svg viewBox="0 0 910 350">`;
+
+  state.edges.forEach(e => {
+    const a = POS[e.fromNodeCode], b = POS[e.toNodeCode];
+    if (!a || !b) return;
+    const isLoop = e.toNodeCode === 'interest_calc' && e.fromNodeCode === 'final_summary';
+    const cond = e.conditionType === 'CONDITIONAL';
+    let d, lx, ly;
+    if (isLoop) {
+      d = `M ${a[0]} ${a[1]+H/2+4} C ${a[0]} 335, ${b[0]} 335, ${b[0]} ${b[1]+H/2+6}`;
+      lx = (a[0]+b[0])/2; ly = 322;
+    } else {
+      const x1 = a[0] + W/2, y1 = a[1], x2 = b[0] - W/2, y2 = b[1];
+      if (Math.abs(y1-y2) < 5) { d = `M ${x1} ${y1} L ${x2} ${y2}`; lx=(x1+x2)/2; ly=y1-10; }
+      else { d = `M ${x1} ${y1} C ${x1+40} ${y1}, ${x2-40} ${y2}, ${x2} ${y2}`; lx=(x1+x2)/2; ly=(y1+y2)/2-10; }
+    }
+    svg += `<path d="${d}" fill="none" stroke="${isLoop?'#dc2626':(cond?'#f59e0b':'#94a3b8')}" stroke-width="${cond||isLoop?2:1.6}" ${cond||isLoop?'stroke-dasharray="5 4"':''} marker-end="url(#${isLoop?'arrowLoop':'arrow'})"/>`;
+    if (cond) svg += `<text x="${lx}" y="${ly}" text-anchor="middle" font-size="10" fill="${isLoop?'#dc2626':'#b45309'}" font-family="Consolas,monospace">${esc(e.conditionExpression)}</text>`;
+  });
+
+  const allNodes = [
+    {nodeCode:'START', name:'START', type:'START'},
+    ...state.nodes,
+    {nodeCode:'END', name:'END', type:'END'}
+  ];
+  allNodes.forEach(n => {
+    const p = POS[n.nodeCode]; if (!p) return;
+    let fill='#fff', stroke='#cbd5e1', tcolor='#334155';
+    if (n.nodeCode==='START' || n.nodeCode==='END') { fill='#f1f5f9'; }
+    else if (done.has(n.nodeCode)) { fill='#ecfdf5'; stroke='#059669'; tcolor='#065f46'; }
+    if (cur === n.nodeCode && exStatus === 1) { fill='#fffbeb'; stroke='#d97706'; tcolor='#b45309'; }
+    else if (cur === n.nodeCode && (exStatus === 0 || exStatus === 2)) { fill='#eff6ff'; stroke='#2563eb'; tcolor='#1d4ed8'; }
+    const x = p[0]-W/2, y = p[1]-H/2;
+    svg += `<g>
+      <rect x="${x}" y="${y}" width="${W}" height="${H}" rx="9" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
+      <text x="${p[0]}" y="${y+22}" text-anchor="middle" font-size="12" font-weight="600" fill="${tcolor}">${esc(n.name)}</text>
+      <text x="${p[0]}" y="${y+40}" text-anchor="middle" font-size="10" fill="#64748b" font-family="Consolas,monospace">${esc(n.nodeCode)} · ${esc(n.type)}</text>
+    </g>`;
+  });
+  svg += '</svg>';
+  $('dag').innerHTML = svg;
+}
+
+function renderCheckpoints() {
+  if (!state.checkpoints.length) {
+    $('checkpoints').innerHTML = '<p class="hint">尚无检查点，运行后每一步状态快照都会落盘到 ai_graph_checkpoint。</p>';
+    return;
+  }
+  $('checkpoints').innerHTML = state.checkpoints.map(c => `
+    <div class="cp">
+      <div class="cp-head">
+        <span><b>#${c.id}</b> ${esc(c.nodeCode)} <span class="badge b-gray">${esc(String(c.createTime).slice(11,19))}</span></span>
+        <button class="tiny secondary" onclick="rewind(${c.id})">回溯到此</button>
+      </div>
+      <div class="cp-snippet">${esc(c.stateSnapshot.slice(0, 130))}${c.stateSnapshot.length>130?'…':''}</div>
+    </div>`).join('');
+}
+
+function renderTrace() {
+  if (!state.checkpoints.length) {
+    $('trace').innerHTML = '<p class="hint">运行后这里会按节点依次展示每步产出。</p>';
+    return;
+  }
+  const nodeMap = Object.fromEntries(state.nodes.map(n => [n.nodeCode, n]));
+  $('trace').innerHTML = state.checkpoints.map((c, i) => {
+    const ws = JSON.parse(c.stateSnapshot || '{}');
+    const node = nodeMap[c.nodeCode];
+    const outKey = node ? (c.nodeCode + '_result') : null;
+    const text = outKey && ws[outKey] ? String(ws[outKey]) : (ws._lastTool ? '调用工具: ' + ws._lastTool : '状态快照已保存');
+    return `<div class="trace-item"><b>Step ${i+1} · ${esc(node ? node.name : c.nodeCode)}</b> <span class="badge b-gray">${esc(c.nodeCode)}</span><br>${esc(text)}</div>`;
+  }).join('');
+}
+
+async function seed() {
+  try {
+    const d = await api('/api/graph/seed', {method:'POST'});
+    notice(d.created ? '演示工作流已初始化，templateId=' + d.templateId : '演示工作流已存在，复用 templateId=' + d.templateId);
+    const detail = await api('/api/graph/templates/' + d.templateId);
+    state.template = detail.template; state.nodes = detail.nodes; state.edges = detail.edges;
+    render();
+    await refreshExecutions();
+  } catch (e) { notice('初始化失败：' + e.message, false); }
+}
+async function refreshExecutions() {
+  const list = await api('/api/graph/executions');
+  $('execSelect').innerHTML = '<option value="">-- 选择历史实例 --</option>' +
+    list.map(e => `<option value="${e.id}">#${e.id} · ${STATUS_TEXT[e.status]} · ${esc(e.currentNodeCode)}</option>`).join('');
+  if (state.execution) $('execSelect').value = state.execution.id;
+}
+async function loadExecution(id) {
+  if (!id) return;
+  try { applySnapshot(await api('/api/graph/executions/' + id)); notice('已加载实例 #' + id); }
+  catch (e) { notice('加载失败：' + e.message, false); }
+}
+async function createAndRun() {
+  try {
+    const initial = $('initialState').value.trim();
+    JSON.parse(initial);
+    const created = await api('/api/graph/executions', {method:'POST', body:JSON.stringify({initialState:initial})});
+    const maxSteps = parseInt($('maxSteps').value, 10) || 12;
+    const snap = await api('/api/graph/executions/' + created.id + '/run?maxSteps=' + maxSteps, {method:'POST'});
+    applySnapshot(snap);
+    await refreshExecutions();
+    notice('实例 #' + created.id + ' 运行完成：' + STATUS_TEXT[snap.execution.status]);
+  } catch (e) { notice('运行失败：' + e.message, false); }
+}
+async function step() {
+  if (!state.execution) return notice('请先创建并运行一次，或选择历史实例', false);
+  try {
+    applySnapshot(await api('/api/graph/executions/' + state.execution.id + '/step', {method:'POST'}));
+    await refreshExecutions();
+    notice('已推进一个节点：' + STATUS_TEXT[state.execution.status]);
+  } catch (e) { notice('单步失败：' + e.message, false); }
+}
+async function resume() {
+  if (!state.execution) return;
+  try {
+    applySnapshot(await api('/api/graph/executions/' + state.execution.id + '/resume', {method:'POST'}));
+    await refreshExecutions();
+    notice('人工审批通过，实例已唤醒并推进：' + STATUS_TEXT[state.execution.status]);
+  } catch (e) { notice('唤醒失败：' + e.message, false); }
+}
+async function rewind(cpId) {
+  if (!state.execution) return;
+  try {
+    applySnapshot(await api('/api/graph/executions/' + state.execution.id + '/rewind',
+      {method:'POST', body:JSON.stringify({checkpointId:cpId})}));
+    notice('已回溯到检查点 #' + cpId + '，可点击「单步推进」从该状态重新执行');
+  } catch (e) { notice('回溯失败：' + e.message, false); }
+}
+$('preset').addEventListener('change', e => { $('initialState').value = PRESETS[e.target.value]; });
+
+(async function init() {
+  $('initialState').value = PRESETS.large;
+  try {
+    await seed();
+    await refreshExecutions();
+  } catch (e) { notice('初始化失败：' + e.message, false); }
+})();
+</script>
+<script>
+if (location.search.includes('embed=1')) {
+  const s = document.createElement('style');
+  s.textContent = 'header{display:none}.wrap{margin:0;padding:16px 20px;max-width:none}';
+  document.head.appendChild(s);
+}
+</script>
+</body>
+</html>
