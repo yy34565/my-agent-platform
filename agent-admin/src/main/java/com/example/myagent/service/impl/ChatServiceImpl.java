@@ -173,7 +173,9 @@ public class ChatServiceImpl implements ChatService {
             if (StrUtil.isNotBlank(conversation.getSystemMessage())) {
                 messages.add(0, new SystemMessage(conversation.getSystemMessage()));
             }
-            if (history.size() == 1 && AiChatConversation.TITLE_DEFAULT.equals(conversation.getTitle())) {
+            // 首条用户问答后自动用问题摘要命名，避免新建多了全叫「新对话」无法区分
+            long userCount = history.stream().filter(m -> "user".equals(m.getType())).count();
+            if (userCount == 1 && AiChatConversation.TITLE_DEFAULT.equals(conversation.getTitle())) {
                 AiChatConversation update = new AiChatConversation();
                 update.setId(conversationId);
                 update.setTitle(message.length() > 30 ? message.substring(0, 30) + "…" : message);

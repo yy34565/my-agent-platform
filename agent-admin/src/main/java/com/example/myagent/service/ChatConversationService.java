@@ -22,6 +22,9 @@ public interface ChatConversationService {
     /** 按时间正序读取会话内的历史消息 */
     List<AiChatMessage> listMessages(Long conversationId);
 
+    /** 重命名会话 */
+    void renameConversation(Long id, String title);
+
     /** 删除会话及其全部消息 */
     void deleteConversation(Long id);
 

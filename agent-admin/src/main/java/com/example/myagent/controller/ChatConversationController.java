@@ -38,6 +38,12 @@ public class ChatConversationController {
         return CommonResult.success(conversationService.listMessages(id));
     }
 
+    @PutMapping("/{id}/title")
+    public CommonResult<Boolean> rename(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        conversationService.renameConversation(id, body == null ? null : (String) body.get("title"));
+        return CommonResult.success(true);
+    }
+
     @DeleteMapping("/{id}")
     public CommonResult<Boolean> delete(@PathVariable Long id) {
         conversationService.deleteConversation(id);

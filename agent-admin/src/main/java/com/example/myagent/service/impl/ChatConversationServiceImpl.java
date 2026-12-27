@@ -61,6 +61,17 @@ public class ChatConversationServiceImpl implements ChatConversationService {
     }
 
     @Override
+    public void renameConversation(Long id, String title) {
+        if (title == null || title.isBlank()) {
+            return;
+        }
+        AiChatConversation update = new AiChatConversation();
+        update.setId(id);
+        update.setTitle(title.trim().length() > 50 ? title.trim().substring(0, 50) : title.trim());
+        conversationMapper.updateById(update);
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteConversation(Long id) {
         messageMapper.delete(Wrappers.<AiChatMessage>lambdaQuery()

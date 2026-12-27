@@ -61,7 +61,13 @@ public class ChatHistoryCache {
             List<AiChatMessage> messages = (json != null && !json.isBlank())
                     ? deserialize(json)
                     : trim(dbLoader.get(), maxContexts);
-            messages.add(message);
+            // saveMessage 已先落库再调用 append，缓存未命中时 dbLoader 返回的列表已包含当前消息，
+            // 需要按 id 去重，否则首条消息会被重复追加到缓存并导致首轮上下文重复、自动命名失效
+            boolean exists = message.getId() != null && messages.stream()
+                    .anyMatch(m -> message.getId().equals(m.getId()));
+            if (!exists) {
+                messages.add(message);
+            }
             List<AiChatMessage> trimmed = trim(messages, maxContexts);
             redisTemplate.opsForValue().set(key, serialize(trimmed), TTL);
             log.debug("[Redis] 追加短期记忆缓存成功, key={}, 当前数量={}", key, trimmed.size());

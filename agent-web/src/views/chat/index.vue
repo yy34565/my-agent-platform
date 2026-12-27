@@ -12,8 +12,10 @@
           class="conv-item"
           :class="{ active: c.id === conversationId }"
           @click="selectConversation(c.id)"
+          @dblclick="renameConversation(c)"
         >
-          <span class="conv-title">{{ c.title || ('会话 #' + c.id) }}</span>
+          <span class="conv-title" :title="(c.title || ('会话 #' + c.id)) + '（双击重命名）'">{{ c.title || ('会话 #' + c.id) }}</span>
+          <el-icon class="conv-edit" @click.stop="renameConversation(c)"><Edit /></el-icon>
           <el-icon class="conv-del" @click.stop="removeConversation(c.id)"><Delete /></el-icon>
         </div>
         <el-empty v-if="!conversations.length" description="暂无会话" :image-size="50" />
@@ -131,6 +133,23 @@ async function selectConversation(id: number) {
   scrollBottom()
 }
 
+async function renameConversation(c: any) {
+  let value = ''
+  try {
+    const res = await ElMessageBox.prompt('给会话起个容易区分的名字', '重命名会话', {
+      inputValue: c.title || '',
+      inputPlaceholder: '例如：杭电机试复试准备',
+      confirmButtonText: '保存',
+      cancelButtonText: '取消'
+    })
+    value = (res.value || '').trim()
+  } catch { return }
+  if (!value) return
+  await request.put(`/conversations/${c.id}/title`, { title: value })
+  c.title = value
+  ElMessage.success('会话已重命名')
+}
+
 async function removeConversation(id: number) {
   await ElMessageBox.confirm('删除会话会同步清理 Redis 短期记忆缓存，确定吗？', '提示', { type: 'warning' })
   await request.delete(`/conversations/${id}`)
@@ -227,8 +246,9 @@ onMounted(loadBase)
 .conv-item:hover { background: #f3f6fc; }
 .conv-item.active { background: #e8f0fe; color: var(--ma-primary); font-weight: 600; }
 .conv-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.conv-del { opacity: 0; color: var(--ma-muted); }
-.conv-item:hover .conv-del { opacity: 1; }
+.conv-edit, .conv-del { opacity: 0; color: var(--ma-muted); }
+.conv-item:hover .conv-edit, .conv-item:hover .conv-del { opacity: 1; }
+.conv-edit:hover, .conv-del:hover { color: var(--ma-primary); }
 .chat-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .chat-toolbar { background: #fff; border-bottom: 1px solid var(--ma-border); padding: 10px 18px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .msg-list { flex: 1; overflow: auto; padding: 22px 28px; }
