@@ -24,8 +24,22 @@ export const routes: RouteRecordRaw[] = [
       { path: 'mcp', name: 'Mcp', component: () => import('@/views/mcp/index.vue'), meta: { title: 'MCP 集成', icon: 'Connection' } },
       { path: 'knowledge', name: 'Knowledge', component: () => import('@/views/knowledge/index.vue'), meta: { title: 'RAG 知识库', icon: 'Collection' } }
     ]
-  }
+  },
+  // 直接访问 /index.html、/xxx.html 或未知路径时统一落到仪表盘，避免登录后跳到无匹配路由导致白屏
+  { path: '/:pathMatch(.*)*', redirect: '/dashboard' }
 ]
+
+/** 把登录回跳地址规范化为前端真实路由 */
+export function normalizeRedirect(target: unknown): string {
+  if (typeof target !== 'string' || !target.startsWith('/') || target.startsWith('//')) {
+    return '/dashboard'
+  }
+  const [path, query] = target.split('?')
+  if (path === '/index.html' || path.endsWith('.html') || path === '/login') {
+    return '/dashboard'
+  }
+  return query ? `${path}?${query}` : path
+}
 
 const router = createRouter({
   history: createWebHistory(),
@@ -37,7 +51,7 @@ router.beforeEach((to) => {
     return getToken() ? '/dashboard' : true
   }
   if (!getToken()) {
-    return { path: '/login', query: { redirect: to.fullPath } }
+    return { path: '/login', query: { redirect: normalizeRedirect(to.fullPath) } }
   }
   return true
 })

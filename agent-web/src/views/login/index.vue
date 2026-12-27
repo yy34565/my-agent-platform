@@ -28,6 +28,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { User, Lock } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import request, { setToken } from '@/utils/request'
+import { normalizeRedirect } from '@/router'
 
 const router = useRouter()
 const route = useRoute()
@@ -47,7 +48,7 @@ async function submit() {
     setToken(res.data.token)
     localStorage.setItem('admin_user', JSON.stringify(res.data))
     ElMessage.success('登录成功')
-    router.push((route.query.redirect as string) || '/dashboard')
+    router.push(normalizeRedirect(route.query.redirect))
   } finally {
     loading.value = false
   }
