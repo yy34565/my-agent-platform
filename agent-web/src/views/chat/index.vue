@@ -88,7 +88,10 @@ const listRef = ref()
 let es: EventSource | null = null
 
 function renderMd(text: string) {
-  return marked.parse(text || '', { async: false }) as string
+  // DeepSeek 常输出 "###标题"（# 后无空格），CommonMark 要求标题符号后留空格，
+  // 这里补一个空格，避免 "###" 被当成普通文本原样显示
+  const normalized = (text || '').replace(/(^|\n)(#{1,6})(?=[^\s#])/g, '$1$2 ')
+  return marked.parse(normalized, { async: false }) as string
 }
 
 function scrollBottom() {
