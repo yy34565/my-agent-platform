@@ -12,6 +12,13 @@
   .panel { border-radius: 8px; padding: 8px 12px; font-size: 12px; margin-bottom: 8px; line-height: 1.7; }
   .panel.tools { background: #f2f5ff; border: 1px solid #dbe4ff; color: #1d4ed8; }
   .panel.skills { background: #f0faf5; border: 1px solid #c9eedd; color: #0a7a4b; }
+  .panel.rag { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+  #ragRefs { display: none; border: 1px solid #fde68a; background: #fffbeb; border-radius: 8px;
+    padding: 10px 14px; margin-bottom: 10px; font-size: 12px; line-height: 1.65; }
+  #ragRefs.show { display: block; }
+  #ragRefs .ref-item { padding: 5px 0; border-top: 1px dashed #fcd34d; color: #78350f; }
+  #ragRefs .ref-item:first-of-type { border-top: 0; }
+  #ragRefs .score { color: #059669; font-weight: 600; margin-left: 6px; }
   .chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
   .chip { font-size: 12px; padding: 5px 10px; border: 1px solid #e5e6eb; border-radius: 999px; background: #fafbfc; cursor: pointer; color: #4e5969; }
   .chip:hover { border-color: #165dff; color: #165dff; }
@@ -39,6 +46,7 @@
   <div class="sub">chatModel.stream() + Flux&lt;ServerSentEvent&gt; + 15s 心跳 + @Tool + SKILL.md 热加载 + MySQL 多轮上下文</div>
   <div class="panel tools" id="toolList">正在读取 @Tool 工具…</div>
   <div class="panel skills" id="skillList">正在读取动态技能… <button class="mini" onclick="loadSkills()">刷新技能</button></div>
+  <div class="panel rag" id="ragList">正在读取 RAG 知识库…</div>
   <div class="row">
     <select id="conversationId" style="width:280px"></select>
     <button class="mini blue" onclick="newConversation()">新建会话</button>
@@ -50,6 +58,7 @@
     <span class="chip" onclick="ask('北京现在天气怎么样？')">@Tool 天气查询</span>
     <span class="chip" onclick="ask('现在几点了？今天是星期几？')">技能：实时时间</span>
     <span class="chip" onclick="ask('标的额 15 万元的民事诉讼案件受理费是多少？')">技能：诉讼费计算</span>
+    <span class="chip" onclick="ask('签收后多久内可以退款？')">RAG：知识库问答</span>
   </div>
   <div class="row">
     <select id="modelId">
@@ -69,8 +78,9 @@
     <span id="pings">心跳帧：0</span>
     <span id="cost">耗时：-</span>
   </div>
+  <div id="ragRefs"></div>
   <div id="answer">回答会在这里逐字出现……</div>
-  <div class="meta">验证热加载：直接往 D:/my-agent/skills/ 新增或改动 .md 文件，点上方「刷新技能」即可看到新技能，无需重启服务。<br>验证多轮记忆：先发「我叫小明」，再发「我叫什么名字？」，看模型能否从 MySQL 历史消息中找到答案。</div>
+  <div class="meta">验证 RAG：选择上方知识库后问「签收后多久内可以退款？」，回答会附带引用片段与相似度；知识库内容可在「知识库 RAG」页面上传。<br>验证热加载：直接往 D:/my-agent/skills/ 新增或改动 .md 文件，点上方「刷新技能」即可看到新技能，无需重启服务。<br>验证多轮记忆：先发「我叫小明」，再发「我叫什么名字？」，看模型能否从 MySQL 历史消息中找到答案。</div>
 </div>
 <script>
 let es = null, start = 0, chunkCount = 0, pingCount = 0;
@@ -90,6 +100,16 @@ function loadSkills() {
       + (list.length ? list.map(s => s.displayName + ' [' + s.scriptType + ']').join('、') : '无')
       + ' <button class="mini" onclick="loadSkills()">刷新技能</button>';
   }).catch(() => { $('skillList').textContent = '技能列表读取失败'; });
+}
+function loadKnowledge() {
+  fetch('/api/rag/knowledge').then(r => r.json()).then(d => {
+    const list = d.data || [];
+    $('ragList').innerHTML = 'RAG 知识库（选中后对话自动召回 Top-K 片段注入 Prompt）： '
+      + '<select id="knowledgeId" style="width:230px;padding:4px 8px;font-size:12px">'
+      + '<option value="">不启用知识库</option>'
+      + list.map(k => '<option value="' + k.id + '">' + esc(k.name) + '</option>').join('')
+      + '</select>';
+  }).catch(() => { $('ragList').textContent = '知识库列表读取失败'; });
 }
 function loadConversations(preferId) {
   fetch('/api/conversations').then(r => r.json()).then(d => {
@@ -130,7 +150,7 @@ function deleteConversation() {
   if (!confirm('确认删除会话 #' + id + ' 及其全部消息？')) return;
   fetch('/api/conversations/' + id, {method: 'DELETE'}).then(() => loadConversations());
 }
-loadTools(); loadSkills(); loadConversations();
+loadTools(); loadSkills(); loadKnowledge(); loadConversations();
 $('conversationId').onchange = () => loadHistory($('conversationId').value);
 function setStatus(text, active) {
   $('status').textContent = text;
@@ -144,10 +164,12 @@ $('send').onclick = async () => {
   const modelId = $('modelId').value;
   const convId = $('conversationId').value;
   const useTools = $('useTools').checked;
+  const knowledgeId = $('knowledgeId') ? $('knowledgeId').value : '';
   chunkCount = 0; pingCount = 0; start = Date.now();
   $('chunks').textContent = '数据帧：0';
   $('pings').textContent = '心跳帧：0';
   $('cost').textContent = '耗时：-';
+  $('ragRefs').innerHTML = ''; $('ragRefs').classList.remove('show');
   $('send').disabled = true; $('stop').disabled = false;
   setStatus('连接中…', true);
   if (convId) {
@@ -161,10 +183,22 @@ $('send').onclick = async () => {
     $('answer').textContent = '';
   }
   es = new EventSource('/api/chat/stream?modelId=' + modelId + '&useTools=' + useTools
-      + (convId ? '&conversationId=' + convId : '') + '&message=' + encodeURIComponent(msg));
+      + (convId ? '&conversationId=' + convId : '')
+      + (knowledgeId ? '&knowledgeId=' + knowledgeId : '')
+      + '&message=' + encodeURIComponent(msg));
   es.addEventListener('message', e => {
     const d = JSON.parse(e.data);
-    if (d.type === 'message') {
+    if (d.type === 'rag') {
+      let hits = [];
+      try { hits = JSON.parse(d.content); } catch (_) {}
+      if (hits.length) {
+        $('ragRefs').innerHTML = '<strong>知识库命中 ' + hits.length + ' 个片段（已注入 Prompt）：</strong>'
+          + hits.map((h, i) => '<div class="ref-item">[' + (i + 1) + '] 片段 #' + h.segmentId
+            + '<span class="score">相似度 ' + h.score.toFixed(2) + '</span>：'
+            + esc(h.content.length > 120 ? h.content.slice(0, 120) + '…' : h.content) + '</div>').join('');
+        $('ragRefs').classList.add('show');
+      }
+    } else if (d.type === 'message') {
       $('answer').textContent += d.content;
       $('answer').scrollTop = $('answer').scrollHeight;
       $('chunks').textContent = '数据帧：' + (++chunkCount);

@@ -20,29 +20,32 @@ public class ChatController {
 
     private final ChatService chatService;
 
-    /** GET 便于浏览器直接演示：/api/chat?modelId=3&message=你好 */
+    /** GET 便于浏览器直接演示：/api/chat?modelId=3&message=你好&knowledgeId=1 */
     @GetMapping
     public Mono<CommonResult<String>> chatGet(@RequestParam Long modelId,
                                               @RequestParam String message,
                                               @RequestParam(defaultValue = "true") boolean useTools,
-                                              @RequestParam(required = false) Long conversationId) {
-        return chatService.chat(modelId, message, useTools, conversationId)
+                                              @RequestParam(required = false) Long conversationId,
+                                              @RequestParam(required = false) Long knowledgeId) {
+        return chatService.chat(modelId, message, useTools, conversationId, knowledgeId)
                 .map(CommonResult::success);
     }
 
     @PostMapping
     public Mono<CommonResult<String>> chatPost(@RequestBody ChatRequest request) {
         return chatService.chat(request.getModelId(), request.getMessage(),
-                Boolean.TRUE.equals(request.getUseTools()), request.getConversationId())
+                Boolean.TRUE.equals(request.getUseTools()), request.getConversationId(),
+                request.getKnowledgeId())
                 .map(CommonResult::success);
     }
 
-    /** SSE 流式对话：/api/chat/stream?modelId=3&message=你好&conversationId=1 */
+    /** SSE 流式对话：/api/chat/stream?modelId=3&message=你好&conversationId=1&knowledgeId=1 */
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> stream(@RequestParam Long modelId,
                                                 @RequestParam String message,
                                                 @RequestParam(defaultValue = "true") boolean useTools,
-                                                @RequestParam(required = false) Long conversationId) {
-        return chatService.stream(modelId, message, useTools, conversationId);
+                                                @RequestParam(required = false) Long conversationId,
+                                                @RequestParam(required = false) Long knowledgeId) {
+        return chatService.stream(modelId, message, useTools, conversationId, knowledgeId);
     }
 }

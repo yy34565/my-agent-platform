@@ -19,6 +19,7 @@ import com.example.myagent.mapper.AiMcpServerMapper;
 import com.example.myagent.mapper.AiModelMapper;
 import com.example.myagent.service.ChatConversationService;
 import com.example.myagent.service.ChatService;
+import com.example.myagent.service.RagService;
 import com.example.myagent.service.SkillRegistry;
 import com.example.myagent.util.ReactiveStreamUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -54,6 +55,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 3. 通过 ChatOptions 挂载所有 @Tool 工具回调与 Markdown 动态技能，由 ToolCallingManager 自动执行工具循环
  * 4. 会话级多轮上下文：读历史消息拼成 Prompt，流式结束后把问答双方落库
  * 5. chat() 一次性返回；stream() SSE 逐字推送 + 15s 心跳保活
+ * 6. 可选 RAG：指定 knowledgeId 时先检索 Top-K 片段注入 SystemMessage，并推送 rag 帧展示引用
  * <p>
  * 关键：Spring AI 的 SDK 与 JDBC 调用在 WebFlux 的 Netty 事件循环线程执行会触发
  * "block() is not supported in thread reactor-http-nio" 异常，
@@ -78,42 +80,48 @@ public class ChatServiceImpl implements ChatService {
     private final SkillRegistry skillRegistry;
     private final McpClientManager mcpClientManager;
     private final AiMcpServerMapper mcpServerMapper;
+    private final RagService ragService;
 
     @Override
-    public Mono<String> chat(Long modelId, String message, boolean useTools, Long conversationId) {
+    public Mono<String> chat(Long modelId, String message, boolean useTools, Long conversationId, Long knowledgeId) {
         return Mono.fromCallable(() -> {
             AiModel aiModel = resolveModel(modelId, message);
             ChatOptions options = buildChatOptions(aiModel, useTools);
-            PromptContext ctx = buildPromptContext(aiModel, message, conversationId);
+            PromptContext ctx = buildPromptContext(aiModel, message, conversationId, knowledgeId);
             long start = System.currentTimeMillis();
             ChatModel chatModel = aiModelFactory.getOrCreateChatModel(aiModel);
             String answer = chatModel.call(new Prompt(ctx.messages(), options))
                     .getResult().getOutput().getText();
             saveAssistantReply(conversationId, ctx.userMessageId(), aiModel, answer);
-            log.info("[chat] model={}, platform={}, tools={}, cost={}ms",
-                    aiModel.getModel(), aiModel.getPlatform(), useTools, System.currentTimeMillis() - start);
+            log.info("[chat] model={}, platform={}, tools={}, ragHits={}, cost={}ms",
+                    aiModel.getModel(), aiModel.getPlatform(), useTools, ctx.hits().size(),
+                    System.currentTimeMillis() - start);
             return answer;
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
     @Override
-    public Flux<ServerSentEvent<String>> stream(Long modelId, String message, boolean useTools, Long conversationId) {
+    public Flux<ServerSentEvent<String>> stream(Long modelId, String message, boolean useTools,
+                                                Long conversationId, Long knowledgeId) {
         AtomicReference<AiModel> modelRef = new AtomicReference<>();
 
-        // 业务流：模型逐字产出的 token → message 帧，结束后补一帧 done，再落库 assistant 消息
+        // 业务流：先推一帧 rag 命中片段（供前端展示引用），再逐字推 token，结束后补 done 并落库
         Flux<ServerSentEvent<String>> contentFlux = Flux.defer(() -> {
             AiModel aiModel = resolveModel(modelId, message);
             modelRef.set(aiModel);
             ChatOptions options = buildChatOptions(aiModel, useTools);
-            PromptContext ctx = buildPromptContext(aiModel, message, conversationId);
+            PromptContext ctx = buildPromptContext(aiModel, message, conversationId, knowledgeId);
             ChatModel chatModel = aiModelFactory.getOrCreateChatModel(aiModel);
             StringBuilder answerBuffer = new StringBuilder();
-            return chatModel.stream(new Prompt(ctx.messages(), options))
+            Flux<ServerSentEvent<String>> ragFlux = ctx.hits().isEmpty()
+                    ? Flux.empty()
+                    : Flux.just(sse("rag", serializeHits(ctx.hits())));
+            return Flux.concat(ragFlux, chatModel.stream(new Prompt(ctx.messages(), options))
                     .map(resp -> resp.getResult() == null || resp.getResult().getOutput() == null
                             ? "" : StrUtil.blankToDefault(resp.getResult().getOutput().getText(), ""))
                     .filter(StrUtil::isNotEmpty)
                     .doOnNext(answerBuffer::append)
-                    .map(text -> sse("message", text))
+                    .map(text -> sse("message", text)))
                     .concatWith(Mono.just(sse("done", "")))
                     .doOnComplete(() -> saveAssistantReply(conversationId, ctx.userMessageId(), aiModel, answerBuffer.toString()));
         }).subscribeOn(Schedulers.boundedElastic());
@@ -128,41 +136,74 @@ public class ChatServiceImpl implements ChatService {
                 .doOnCancel(() -> log.info("[stream] 客户端断开，中断生成: conversationId={}", conversationId));
     }
 
-    /** 组装多轮上下文：先存本轮 user 消息，再按 maxContexts 截取历史拼成 Prompt */
-    private PromptContext buildPromptContext(AiModel aiModel, String message, Long conversationId) {
+    /** 组装多轮上下文 + RAG 召回：存本轮 user 消息、按 maxContexts 截取历史、注入 Top-K 参考资料 */
+    private PromptContext buildPromptContext(AiModel aiModel, String message, Long conversationId, Long knowledgeId) {
+        // 阻塞式向量检索：调用方已在 boundedElastic 线程
+        List<RagService.SearchHit> hits = knowledgeId == null
+                ? List.of()
+                : ragService.search(knowledgeId, message, null, null);
         List<Message> messages = new ArrayList<>();
+        Long userMessageId = null;
         if (conversationId == null) {
             messages.add(new UserMessage(message));
-            return new PromptContext(messages, null);
-        }
-        AiChatConversation conversation = conversationMapper.selectById(conversationId);
-        if (conversation == null) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST.getCode(),
-                    "会话不存在，id=" + conversationId);
-        }
-        AiChatMessage userMessage = conversationService.saveMessage(
-                conversationId, aiModel.getId(), aiModel.getModel(), "user", message, null);
+        } else {
+            AiChatConversation conversation = conversationMapper.selectById(conversationId);
+            if (conversation == null) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST.getCode(),
+                        "会话不存在，id=" + conversationId);
+            }
+            AiChatMessage userMessage = conversationService.saveMessage(
+                    conversationId, aiModel.getId(), aiModel.getModel(), "user", message, null);
+            userMessageId = userMessage.getId();
 
-        int maxContexts = conversation.getMaxContexts() == null ? 20 : conversation.getMaxContexts();
-        List<AiChatMessage> history = conversationService.listMessages(conversationId);
-        int from = Math.max(0, history.size() - maxContexts);
-        for (AiChatMessage item : history.subList(from, history.size())) {
-            if ("assistant".equals(item.getType())) {
-                messages.add(new AssistantMessage(StrUtil.blankToDefault(item.getContent(), "")));
-            } else if ("user".equals(item.getType())) {
-                messages.add(new UserMessage(StrUtil.blankToDefault(item.getContent(), "")));
+            int maxContexts = conversation.getMaxContexts() == null ? 20 : conversation.getMaxContexts();
+            List<AiChatMessage> history = conversationService.listMessages(conversationId);
+            int from = Math.max(0, history.size() - maxContexts);
+            for (AiChatMessage item : history.subList(from, history.size())) {
+                if ("assistant".equals(item.getType())) {
+                    messages.add(new AssistantMessage(StrUtil.blankToDefault(item.getContent(), "")));
+                } else if ("user".equals(item.getType())) {
+                    messages.add(new UserMessage(StrUtil.blankToDefault(item.getContent(), "")));
+                }
+            }
+            if (StrUtil.isNotBlank(conversation.getSystemMessage())) {
+                messages.add(0, new SystemMessage(conversation.getSystemMessage()));
+            }
+            if (history.size() == 1 && AiChatConversation.TITLE_DEFAULT.equals(conversation.getTitle())) {
+                AiChatConversation update = new AiChatConversation();
+                update.setId(conversationId);
+                update.setTitle(message.length() > 30 ? message.substring(0, 30) + "…" : message);
+                conversationMapper.updateById(update);
             }
         }
-        if (StrUtil.isNotBlank(conversation.getSystemMessage())) {
-            messages.add(0, new SystemMessage(conversation.getSystemMessage()));
+        if (!hits.isEmpty()) {
+            messages.add(0, new SystemMessage(buildRagSystemPrompt(hits)));
         }
-        if (history.size() == 1 && AiChatConversation.TITLE_DEFAULT.equals(conversation.getTitle())) {
-            AiChatConversation update = new AiChatConversation();
-            update.setId(conversationId);
-            update.setTitle(message.length() > 30 ? message.substring(0, 30) + "…" : message);
-            conversationMapper.updateById(update);
+        return new PromptContext(messages, userMessageId, hits);
+    }
+
+    /** 把召回片段拼成参考资料 SystemMessage，要求模型基于资料作答并标注引用编号 */
+    private String buildRagSystemPrompt(List<RagService.SearchHit> hits) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("以下是从本地知识库检索到的参考资料，请优先依据这些资料回答用户问题。\n")
+                .append("若资料中没有依据，请明确说明“知识库中未找到相关信息”，不要编造。\n")
+                .append("回答时在对应结论后标注引用编号，如 [1]、[2]。\n\n")
+                .append("【参考资料】\n");
+        for (int i = 0; i < hits.size(); i++) {
+            RagService.SearchHit hit = hits.get(i);
+            sb.append('[').append(i + 1).append("] (相似度 ")
+                    .append(String.format("%.2f", hit.score())).append(") ")
+                    .append(hit.content()).append('\n');
         }
-        return new PromptContext(messages, userMessage.getId());
+        return sb.toString();
+    }
+
+    private String serializeHits(List<RagService.SearchHit> hits) {
+        try {
+            return objectMapper.writeValueAsString(hits);
+        } catch (JsonProcessingException e) {
+            return "[]";
+        }
     }
 
     /** 把 assistant 回复落库，replyId 指向本轮 user 消息，形成问答配对 */
@@ -257,6 +298,7 @@ public class ChatServiceImpl implements ChatService {
         return ServerSentEvent.<String>builder().event("message").data(data).build();
     }
 
-    private record PromptContext(List<Message> messages, Long userMessageId) {
+    private record PromptContext(List<Message> messages, Long userMessageId,
+                                 List<RagService.SearchHit> hits) {
     }
 }

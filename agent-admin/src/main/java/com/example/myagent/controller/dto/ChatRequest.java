@@ -19,4 +19,7 @@ public class ChatRequest {
 
     /** 会话 ID，传入后启用多轮上下文与消息落库 */
     private Long conversationId;
+
+    /** 知识库 ID，传入后先检索 Top-K 片段并拼进 Prompt（RAG） */
+    private Long knowledgeId;
 }

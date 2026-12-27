@@ -1,0 +1,270 @@
+package com.example.myagent.service.impl;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.example.myagent.common.exception.ServiceException;
+import com.example.myagent.domain.AiKnowledge;
+import com.example.myagent.domain.AiKnowledgeDocument;
+import com.example.myagent.domain.AiKnowledgeSegment;
+import com.example.myagent.mapper.AiKnowledgeDocumentMapper;
+import com.example.myagent.mapper.AiKnowledgeMapper;
+import com.example.myagent.mapper.AiKnowledgeSegmentMapper;
+import com.example.myagent.service.RagService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * RAG 轻量版实现：
+ * 文档切片 → VectorStore（当前 SimpleVectorStore，背后由 Ollama bge-m3 向量化）→ MySQL 分段留痕
+ * 检索时统一走 Spring AI VectorStore 接口，后续切换 Qdrant 只需替换 Bean，本类无需改动。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class RagServiceImpl implements RagService {
+
+    private static final int DEFAULT_SEGMENT_MAX_TOKENS = 500;
+    private static final double DEFAULT_SIMILARITY_THRESHOLD = 0.25;
+
+    private final VectorStore vectorStore;
+    private final AiKnowledgeMapper knowledgeMapper;
+    private final AiKnowledgeDocumentMapper documentMapper;
+    private final AiKnowledgeSegmentMapper segmentMapper;
+
+    @Override
+    public AiKnowledge createKnowledge(String name, String description) {
+        if (!StringUtils.hasText(name)) {
+            throw new ServiceException(400, "知识库名称不能为空");
+        }
+        AiKnowledge knowledge = new AiKnowledge();
+        knowledge.setCode("KB_" + UUID.randomUUID().toString().substring(0, 8));
+        knowledge.setName(name.trim());
+        knowledge.setDescription(description);
+        knowledge.setEmbeddingModel("bge-m3");
+        knowledge.setTopK(4);
+        knowledge.setSimilarityThreshold(DEFAULT_SIMILARITY_THRESHOLD);
+        knowledge.setStatus(0);
+        knowledge.setCreator("user");
+        knowledgeMapper.insert(knowledge);
+        return knowledge;
+    }
+
+    @Override
+    public List<AiKnowledge> listKnowledge() {
+        return knowledgeMapper.selectList(Wrappers.<AiKnowledge>lambdaQuery()
+                .orderByDesc(AiKnowledge::getId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AiKnowledgeDocument addDocument(Long knowledgeId, String name, String content) {
+        AiKnowledge knowledge = knowledgeMapper.selectById(knowledgeId);
+        if (knowledge == null) {
+            throw new ServiceException(404, "知识库不存在: " + knowledgeId);
+        }
+        if (!StringUtils.hasText(content)) {
+            throw new ServiceException(400, "文档内容不能为空");
+        }
+
+        AiKnowledgeDocument document = new AiKnowledgeDocument();
+        document.setCode("DOC_" + UUID.randomUUID().toString().substring(0, 8));
+        document.setKnowledgeId(knowledgeId);
+        document.setName(StringUtils.hasText(name) ? name.trim() : "未命名文档");
+        document.setUrl("");
+        document.setContent(content);
+        document.setContentLength(content.length());
+        document.setTokens(content.length());
+        document.setSegmentMaxTokens(DEFAULT_SEGMENT_MAX_TOKENS);
+        document.setSplitStrategy("paragraph");
+        document.setRetrievalCount(0);
+        document.setStatus(0);
+        document.setCreator("user");
+        documentMapper.insert(document);
+
+        List<String> chunks = splitContent(content, DEFAULT_SEGMENT_MAX_TOKENS);
+        List<Document> vectorDocuments = new ArrayList<>(chunks.size());
+        for (String chunk : chunks) {
+            String vectorId = UUID.randomUUID().toString();
+            AiKnowledgeSegment segment = new AiKnowledgeSegment();
+            segment.setKnowledgeId(knowledgeId);
+            segment.setDocumentId(document.getId());
+            segment.setContent(chunk);
+            segment.setContentLength(chunk.length());
+            segment.setTokens(chunk.length());
+            segment.setVectorId(vectorId);
+            segment.setRetrievalCount(0);
+            segment.setStatus(0);
+            segment.setCreator("user");
+            segmentMapper.insert(segment);
+
+            vectorDocuments.add(Document.builder()
+                    .id(vectorId)
+                    .text(chunk)
+                    .metadata("knowledge_id", String.valueOf(knowledgeId))
+                    .metadata("document_id", String.valueOf(document.getId()))
+                    .metadata("segment_id", String.valueOf(segment.getId()))
+                    .build());
+        }
+
+        // 同步阻塞调用：Controller 层已切换到 boundedElastic 线程；失败时事务回滚数据库记录
+        vectorStore.add(vectorDocuments);
+        log.info("RAG 文档入库成功: documentId={}, knowledgeId={}, segments={}",
+                document.getId(), knowledgeId, chunks.size());
+        return document;
+    }
+
+    @Override
+    public List<AiKnowledgeDocument> listDocuments(Long knowledgeId) {
+        return documentMapper.selectList(Wrappers.<AiKnowledgeDocument>lambdaQuery()
+                .eq(knowledgeId != null, AiKnowledgeDocument::getKnowledgeId, knowledgeId)
+                .orderByDesc(AiKnowledgeDocument::getId));
+    }
+
+    @Override
+    public List<AiKnowledgeSegment> listSegments(Long documentId) {
+        return segmentMapper.selectList(Wrappers.<AiKnowledgeSegment>lambdaQuery()
+                .eq(AiKnowledgeSegment::getDocumentId, documentId)
+                .orderByAsc(AiKnowledgeSegment::getId));
+    }
+
+    @Override
+    public List<SearchHit> search(Long knowledgeId, String query, Integer topK, Double similarityThreshold) {
+        if (!StringUtils.hasText(query)) {
+            return List.of();
+        }
+        AiKnowledge knowledge = knowledgeId != null ? knowledgeMapper.selectById(knowledgeId) : null;
+        int limit = topK != null && topK > 0 ? topK : (knowledge != null && knowledge.getTopK() != null ? knowledge.getTopK() : 4);
+        double threshold = similarityThreshold != null ? similarityThreshold
+                : (knowledge != null && knowledge.getSimilarityThreshold() != null
+                        ? knowledge.getSimilarityThreshold() : DEFAULT_SIMILARITY_THRESHOLD);
+
+        // 多取一些候选再按 knowledge_id 过滤，避免过滤后不足 topK 条
+        List<Document> candidates = vectorStore.similaritySearch(SearchRequest.builder()
+                .query(query)
+                .topK(knowledgeId != null ? limit * 3 : limit)
+                .similarityThreshold(threshold)
+                .build());
+
+        List<SearchHit> hits = new ArrayList<>();
+        for (Document doc : candidates) {
+            if (knowledgeId != null && !Objects.equals(String.valueOf(knowledgeId),
+                    doc.getMetadata().get("knowledge_id"))) {
+                continue;
+            }
+            Long segmentId = parseLong(doc.getMetadata().get("segment_id"));
+            Long documentId = parseLong(doc.getMetadata().get("document_id"));
+            double score = doc.getScore() != null ? doc.getScore() : 0D;
+            hits.add(new SearchHit(segmentId, documentId, doc.getText(), score));
+            if (hits.size() >= limit) {
+                break;
+            }
+        }
+        return hits;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteDocument(Long documentId) {
+        AiKnowledgeDocument document = documentMapper.selectById(documentId);
+        if (document == null) {
+            return false;
+        }
+        List<AiKnowledgeSegment> segments = listSegments(documentId);
+        List<String> vectorIds = segments.stream()
+                .map(AiKnowledgeSegment::getVectorId)
+                .filter(StringUtils::hasText)
+                .toList();
+        if (!vectorIds.isEmpty()) {
+            vectorStore.delete(vectorIds);
+        }
+        segmentMapper.delete(Wrappers.<AiKnowledgeSegment>lambdaQuery()
+                .eq(AiKnowledgeSegment::getDocumentId, documentId));
+        documentMapper.deleteById(documentId);
+        return true;
+    }
+
+    /** 内存向量库重启后从 MySQL 分段重建索引 */
+    @Override
+    public int rebuildIndex() {
+        List<AiKnowledgeSegment> segments = segmentMapper.selectList(null);
+        if (segments.isEmpty()) {
+            return 0;
+        }
+        List<Document> docs = segments.stream()
+                .filter(s -> StringUtils.hasText(s.getContent()))
+                .map(s -> Document.builder()
+                        .id(StringUtils.hasText(s.getVectorId()) ? s.getVectorId() : UUID.randomUUID().toString())
+                        .text(s.getContent())
+                        .metadata("knowledge_id", String.valueOf(s.getKnowledgeId()))
+                        .metadata("document_id", String.valueOf(s.getDocumentId()))
+                        .metadata("segment_id", String.valueOf(s.getId()))
+                        .build())
+                .toList();
+        vectorStore.add(docs);
+        log.info("RAG 向量索引重建完成，共 {} 条分段", docs.size());
+        return docs.size();
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void rebuildIndexOnStartup() {
+        try {
+            rebuildIndex();
+        } catch (Exception e) {
+            log.warn("RAG 启动重建向量索引失败（Ollama 可能未启动）: {}", e.getMessage());
+        }
+    }
+
+    /** 按段落优先切片，超长段落按字符硬切 */
+    private List<String> splitContent(String content, int maxChars) {
+        List<String> chunks = new ArrayList<>();
+        StringBuilder buffer = new StringBuilder();
+        for (String paragraph : content.split("\\n\\s*\\n")) {
+            String p = paragraph.trim();
+            if (p.isEmpty()) {
+                continue;
+            }
+            if (buffer.length() > 0 && buffer.length() + p.length() > maxChars) {
+                chunks.add(buffer.toString().trim());
+                buffer.setLength(0);
+            }
+            if (p.length() > maxChars) {
+                for (int i = 0; i < p.length(); i += maxChars) {
+                    chunks.add(p.substring(i, Math.min(i + maxChars, p.length())));
+                }
+            } else {
+                if (buffer.length() > 0) {
+                    buffer.append("\n\n");
+                }
+                buffer.append(p);
+            }
+        }
+        if (buffer.length() > 0) {
+            chunks.add(buffer.toString().trim());
+        }
+        return chunks;
+    }
+
+    private Long parseLong(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.valueOf(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+}

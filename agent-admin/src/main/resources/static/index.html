@@ -153,6 +153,10 @@
         <svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.4 8.4 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z"/></svg>
         <span>智能对话</span><span class="tag">SSE</span>
       </a>
+      <a data-view="rag">
+        <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>知识库 RAG</span><span class="tag" id="nav-rag-count">—</span>
+      </a>
       <a data-view="tools">
         <svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.9-.6-.6-2.9z"/></svg>
         <span>工具与技能</span><span class="tag" id="nav-tools-count">—</span>
@@ -191,7 +195,7 @@
         <div class="hero">
           <div>
             <h2>自主智能体开发与管理平台</h2>
-            <p>基于 Spring AI 从零构建：策略模式多模型工厂、WebFlux SSE 流式输出与心跳保活、静态 <code>@Tool</code> 与 <code>SKILL.md</code> 双轨工具、MCP 外部生态接入、多轮会话记忆、ReAct 自主执行器与工作流图引擎。</p>
+            <p>基于 Spring AI 从零构建：策略模式多模型工厂、WebFlux SSE 流式输出与心跳保活、静态 <code>@Tool</code> 与 <code>SKILL.md</code> 双轨工具、MCP 外部生态接入、RAG 知识库检索增强、多轮会话记忆、ReAct 自主执行器与工作流图引擎。</p>
           </div>
           <div class="hero-actions">
             <button class="btn primary" data-go="chat">开始对话</button>
@@ -207,6 +211,7 @@
           <div class="kpi"><div class="kpi-label">SKILL.md 技能</div><div class="kpi-val" id="k-skills">—<small>个</small></div><div class="kpi-foot">2 秒增量热加载</div></div>
           <div class="kpi"><div class="kpi-label">MCP 外部工具</div><div class="kpi-val" id="k-mcp">—<small>个</small></div><div class="kpi-foot">stdio / SSE / HTTP</div></div>
           <div class="kpi"><div class="kpi-label">会话 / 消息</div><div class="kpi-val" id="k-conv">—<small>条</small></div><div class="kpi-foot">MySQL 多轮记忆</div></div>
+          <div class="kpi"><div class="kpi-label">知识库 / 文档</div><div class="kpi-val" id="k-rag">—<small>个</small></div><div class="kpi-foot" id="k-rag-foot">Ollama bge-m3 向量化</div></div>
           <div class="kpi"><div class="kpi-label">工作流模板</div><div class="kpi-val" id="k-graph">—<small>个</small></div><div class="kpi-foot">DAG + 检查点回溯</div></div>
         </div>
 
@@ -237,6 +242,11 @@
             <div class="cap-desc">DAG 可视化、SpEL 条件分支、人工审批挂起、最大步数熔断与检查点时间旅行。</div>
             <div class="cap-more">编排流程 →</div>
           </div>
+          <div class="cap" data-go="rag">
+            <div class="cap-head"><div class="cap-icon i-amber"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div><div class="cap-title">RAG 知识库</div></div>
+            <div class="cap-desc">文档切片 → Ollama bge-m3 向量化 → 相似度检索 → 对话前 Top-K 注入，回答带引用片段。</div>
+            <div class="cap-more">上传与召回测试 →</div>
+          </div>
           <div class="cap" data-go="tools">
             <div class="cap-head"><div class="cap-icon i-blue"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></div><div class="cap-title">能力清单与架构</div></div>
             <div class="cap-desc">所有工具最终统一实现 ToolCallback 接口，注入同一份 ChatOptions，对模型透明。</div>
@@ -249,6 +259,7 @@
           <span class="flow-node">MySQL 模型配置</span><span class="flow-arrow">→</span>
           <span class="flow-node">AiModelFactory 策略工厂</span><span class="flow-arrow">→</span>
           <span class="flow-node">ToolCallback[] 三轨合流</span><span class="flow-arrow">→</span>
+          <span class="flow-node">RAG Top-K 召回注入</span><span class="flow-arrow">→</span>
           <span class="flow-node">Flux SSE + 15s 心跳</span><span class="flow-arrow">→</span>
           <span class="flow-node">会话记忆落库</span>
         </div>
@@ -258,6 +269,11 @@
       <!-- 智能对话 -->
       <section class="view" id="view-chat">
         <div class="frame-wrap"><iframe data-src="chat.html?embed=1" title="智能对话"></iframe></div>
+      </section>
+
+      <!-- 知识库 RAG -->
+      <section class="view" id="view-rag">
+        <div class="frame-wrap"><iframe data-src="rag.html?embed=1" title="知识库 RAG"></iframe></div>
       </section>
 
       <!-- 工具与技能 -->
@@ -314,7 +330,8 @@
 <script>
 const TITLES = {
   overview: ['总览仪表盘', '项目核心能力、运行状态与一键入口'],
-  chat: ['智能对话', 'SSE 流式输出 · 工具与技能 · 多轮会话记忆'],
+  chat: ['智能对话', 'SSE 流式输出 · 工具与技能 · 多轮会话记忆 · RAG 引用'],
+  rag: ['知识库 RAG', '文档切片 · Ollama bge-m3 向量化 · 召回测试 · 对话注入'],
   tools: ['工具与技能', '@Tool / SKILL.md / MCP 三轨统一能力清单'],
   mcp: ['MCP 客户端接入', '连接外部 MCP Server，发现并调用跨进程工具'],
   react: ['ReAct 自主执行', '规划 → 执行 → 反思 → 汇总，带安全护栏'],
@@ -385,18 +402,21 @@ async function loadDashboard() {
     setText('health-text', '服务未连接');
   }
 
-  const [models, tools, skills, mcpTools, conversations, templates, servers] = await Promise.all([
+  const [models, tools, skills, mcpTools, conversations, templates, servers, ragKb, ragDocs] = await Promise.all([
     getJson('/api/models').catch(() => ({ data: [] })),
     getJson('/api/tools').catch(() => ({ data: [] })),
     getJson('/api/skills').catch(() => ({ data: [] })),
     getJson('/api/mcp/tools').catch(() => ({ data: [] })),
     getJson('/api/conversations').catch(() => ({ data: [] })),
     getJson('/api/graph/templates').catch(() => ({ data: [] })),
-    getJson('/api/mcp/servers').catch(() => ({ data: [] }))
+    getJson('/api/mcp/servers').catch(() => ({ data: [] })),
+    getJson('/api/rag/knowledge').catch(() => ({ data: [] })),
+    getJson('/api/rag/documents').catch(() => ({ data: [] }))
   ]);
 
   const mList = models.data || [], tList = tools.data || [], sList = skills.data || [];
   const mtList = mcpTools.data || [], cList = conversations.data || [], gList = templates.data || [];
+  const kbList = ragKb.data || [], docList = ragDocs.data || [];
 
   const kpi = (id, n, unit) => {
     const el = document.getElementById(id);
@@ -407,9 +427,11 @@ async function loadDashboard() {
   kpi('k-skills', sList.length, '个');
   kpi('k-mcp', mtList.length, '个');
   kpi('k-conv', cList.length, '个会话');
+  kpi('k-rag', kbList.length, '库 / ' + docList.length + ' 文档');
   kpi('k-graph', gList.length, '个');
   setText('nav-tools-count', tList.length + sList.length);
   setText('nav-mcp-count', mtList.length);
+  setText('nav-rag-count', kbList.length);
 
   chips('list-tools', tList, 'b');
   chips('list-mcp-tools', mtList.map(x => x.name), 't');

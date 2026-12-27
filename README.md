@@ -1,6 +1,6 @@
 # my-agent-platform · 自主智能体开发与管理平台
 
-基于 **Spring Boot 3.5 + WebFlux + Spring AI** 从零构建的响应式自主智能体平台，覆盖「流式对话 → 工具调用 → 记忆管理 → ReAct 自主规划 → DAG 工作流 → MCP 外部工具接入」完整链路，并附带简洁统一的 Web 控制台。
+基于 **Spring Boot 3.5 + WebFlux + Spring AI** 从零构建的响应式自主智能体平台，覆盖「流式对话 → 工具调用 → RAG 知识库检索增强 → 记忆管理 → ReAct 自主规划 → DAG 工作流 → MCP 外部工具接入」完整链路，并附带简洁统一的 Web 控制台。
 
 > 本项目为学习与实践复现作品，代码结构清晰、模块可独立阅读，适合作为 AI Agent 工程化落地的学习样例。
 
@@ -14,6 +14,7 @@
 | **SSE 流式对话** | `Flux<ServerSentEvent<String>>` 全链路响应式，15 秒心跳保活，`boundedElastic` 隔离阻塞调用，统一 SSE 帧协议 |
 | **多轮会话记忆** | 用户消息先落库再查历史上下文，按 `maxContexts` 截取，流式完成后按 `replyId` 落 assistant 消息 |
 | **三轨工具合流** | `@Tool` Java 工具 + `SKILL.md` 动态技能 + MCP 外部工具，统一转换为 `ToolCallback[]` 注入 `ChatOptions` |
+| **RAG 知识库** | 文档按段落切片 → Ollama `bge-m3` 本地向量化 → `VectorStore` 相似度检索 → Top-K 参考资料注入 Prompt，回答附带引用编号；面向 `VectorStore` 接口编程，可平滑迁移 Qdrant |
 | **技能热加载** | 2 秒指纹扫描 `skills/` 目录，新增或修改 Markdown 技能无需重启服务即可生效 |
 | **ReAct 自主规划** | Planner → ReAct → Reflector → Summarizer 四阶段，带最大迭代、单步重试、事实压缩三道护栏 |
 | **DAG 工作流引擎** | 节点 / 边 / 执行 / 检查点持久化，SpEL 条件路由、人工审批挂起、`maxSteps` 熔断、Checkpoint 回溯 |
@@ -29,6 +30,7 @@
 | 后端 | Java 21、Spring Boot 3.5.15、Spring WebFlux、Reactor |
 | AI | Spring AI 1.1.7、Spring AI Alibaba 1.1.2.0、ToolCallingManager |
 | 数据与工具 | MyBatis-Plus、MySQL 8、MCP SDK、Jackson |
+| 向量检索 | Ollama（`bge-m3` 1024 维）、Spring AI `VectorStore` / `SimpleVectorStore` |
 | 前端 | 原生 HTML / CSS / JavaScript、EventSource (SSE) |
 
 ---
@@ -50,6 +52,11 @@ flowchart LR
     TOOLS --> T2[SKILL.md 动态技能]
     TOOLS --> T3[MCP Client 外部工具]
 
+    CHAT --> RAG[RagServiceImpl<br/>切片 + 相似度检索]
+    RAG --> VS[VectorStore<br/>SimpleVectorStore]
+    VS --> EMB[Ollama bge-m3]
+    RAG --> DB
+
     FACTORY --> DS[DeepSeek / DashScope]
     CHAT --> DB[(MySQL my_agent)]
     GRAPH --> DB
@@ -66,6 +73,7 @@ flowchart LR
 - Maven 3.9+
 - MySQL 8.0+（Redis 6379 可选）
 - Python 3.10+（仅用于示例 MCP Server）
+- Ollama（用于 RAG 向量化，执行 `ollama pull bge-m3`，默认 `localhost:11434`）
 
 ### 2. 初始化数据库
 
@@ -135,7 +143,7 @@ mvn spring-boot:run
     └── src/main/
         ├── java/com/example/myagent/
         │   ├── controller/           # REST / SSE 入口
-        │   ├── service/              # 对话、会话、技能注册
+        │   ├── service/              # 对话、会话、技能注册、RAG 知识库
         │   ├── core/
         │   │   ├── provider/         # 多模型策略实现
         │   │   ├── plan/             # ReAct 四阶段执行器
@@ -147,7 +155,7 @@ mvn spring-boot:run
         │   └── util/                 # ReactiveStreamUtils 心跳保活
         └── resources/
             ├── application.yaml
-            └── static/               # index / chat / react / graph / mcp 页面
+            └── static/               # index / chat / rag / react / graph / mcp 页面
 ```
 
 ---
@@ -159,7 +167,11 @@ mvn spring-boot:run
 | `GET /api/health` | 服务健康检查 |
 | `GET /api/models` | 模型列表 |
 | `POST /api/chat` | 同步对话（阻塞隔离） |
-| `GET /api/chat/stream?modelId=3&message=...` | SSE 流式对话（含心跳） |
+| `GET /api/chat/stream?modelId=3&message=...&knowledgeId=1` | SSE 流式对话（含心跳，指定 `knowledgeId` 时启用 RAG 并推送 `rag` 引用帧） |
+| `GET/POST /api/rag/knowledge`、`GET /api/rag/documents` | 知识库与文档列表 |
+| `POST /api/rag/documents` | 文档切片入库并生成向量 |
+| `GET /api/rag/search?knowledgeId=1&query=...` | Top-K 相似度召回测试 |
+| `GET /api/rag/embedding-test`、`POST /api/rag/rebuild` | Embedding 自检与内存索引重建 |
 | `GET/POST/DELETE /api/conversations` | 会话管理 |
 | `GET /api/conversations/{id}/messages` | 会话历史消息 |
 | `GET /api/tools` | 已注册 Java 工具 |
@@ -170,7 +182,7 @@ mvn spring-boot:run
 | `GET /api/mcp/servers`、`POST /api/mcp/servers/{id}/test` | MCP 服务管理与握手测试 |
 | `GET /api/mcp/tools`、`POST /api/mcp/servers/{id}/call` | MCP 工具发现与调用 |
 
-流式接口统一使用 `event: message` 帧，通过 JSON 中的 `type` 区分 `message` / `done` / `error` / `heartbeat`，避免浏览器 `EventSource` 因未监听 `done` 而自动重连。
+流式接口统一使用 `event: message` 帧，通过 JSON 中的 `type` 区分 `rag` / `message` / `done` / `error` / `heartbeat`，避免浏览器 `EventSource` 因未监听 `done` 而自动重连。
 
 ---
 
@@ -189,6 +201,7 @@ mvn spring-boot:run
 - **心跳保活**：`ReactiveStreamUtils.attachKeepAlivePing` 用 `publish().shared` 共享主流，叠加 `Flux.interval(15s)` 心跳流，`takeUntilOther` 在主流结束时自动停止心跳。
 - **WebFlux 阻塞隔离**：`chatModel.call()`、图引擎执行、MCP 握手等阻塞操作均通过 `Mono.fromCallable/fromSupplier(...).subscribeOn(Schedulers.boundedElastic())` 放到独立线程池，避免阻塞事件循环线程。
 - **中文编码**：Windows 下启动 Python MCP 子进程时注入 `PYTHONIOENCODING=utf-8`、`PYTHONUTF8=1`，Python 侧 `sys.stdout.reconfigure(encoding="utf-8")` 且 `json.dumps(ensure_ascii=True)`，避免管道 UTF-8 解码出现乱码。
+- **RAG 抽象与可迁移性**：`RagServiceImpl` 只依赖 Spring AI `VectorStore` 接口，轻量版用内存 `SimpleVectorStore`，启动时从 MySQL `ai_knowledge_segment` 重建索引；后续切换 Qdrant 只需替换 `VectorStore` Bean，业务代码零改动。
 - **安全边界**：API 密钥通过 `spring.config.import` 从主目录外部文件加载；数据库密码由环境变量注入；`.gitignore` 已排除构建产物、IDE 配置与本地临时文件。
 
 ---

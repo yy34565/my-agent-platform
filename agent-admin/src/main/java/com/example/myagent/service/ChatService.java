@@ -11,17 +11,28 @@ public interface ChatService {
 
     /** 一次性返回完整回复（不带会话上下文） */
     default Mono<String> chat(Long modelId, String message, boolean useTools) {
-        return chat(modelId, message, useTools, null);
+        return chat(modelId, message, useTools, null, null);
     }
 
     /** 一次性返回完整回复，带会话上下文与落库 */
-    Mono<String> chat(Long modelId, String message, boolean useTools, Long conversationId);
+    default Mono<String> chat(Long modelId, String message, boolean useTools, Long conversationId) {
+        return chat(modelId, message, useTools, conversationId, null);
+    }
+
+    /** 一次性返回完整回复，带会话上下文与 RAG 知识库召回 */
+    Mono<String> chat(Long modelId, String message, boolean useTools, Long conversationId, Long knowledgeId);
 
     /** SSE 流式对话（不带会话上下文） */
     default Flux<ServerSentEvent<String>> stream(Long modelId, String message, boolean useTools) {
-        return stream(modelId, message, useTools, null);
+        return stream(modelId, message, useTools, null, null);
     }
 
     /** SSE 流式对话：逐字推送 + 15s 心跳保活 + 多轮上下文与落库 */
-    Flux<ServerSentEvent<String>> stream(Long modelId, String message, boolean useTools, Long conversationId);
+    default Flux<ServerSentEvent<String>> stream(Long modelId, String message, boolean useTools, Long conversationId) {
+        return stream(modelId, message, useTools, conversationId, null);
+    }
+
+    /** SSE 流式对话：逐字推送 + 15s 心跳保活 + 多轮上下文与 RAG 知识库召回 */
+    Flux<ServerSentEvent<String>> stream(Long modelId, String message, boolean useTools,
+                                         Long conversationId, Long knowledgeId);
 }

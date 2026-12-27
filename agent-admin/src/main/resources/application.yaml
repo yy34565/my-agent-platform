@@ -12,6 +12,14 @@ spring:
     username: root
     password: ${MYSQL_PASSWORD:123456}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  ai:
+    # Embedding 走本地 Ollama，避免 DashScope 欠费；后续切换云端只需改为 dashscope
+    model:
+      embedding: ollama
+    ollama:
+      embedding:
+        options:
+          model: bge-m3
 
 my-agent:
   # 动态技能目录：往该目录丢 .md 文件即可热加载为 ToolCallback，无需重启服务
