@@ -9,6 +9,7 @@ import com.example.myagent.mapper.AiKnowledgeDocumentMapper;
 import com.example.myagent.mapper.AiKnowledgeMapper;
 import com.example.myagent.mapper.AiKnowledgeSegmentMapper;
 import com.example.myagent.service.DocumentParser;
+import com.example.myagent.service.DocumentReranker;
 import com.example.myagent.service.FileStorage;
 import com.example.myagent.service.RagService;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +17,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.filter.Filter;
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -45,6 +48,7 @@ public class RagServiceImpl implements RagService {
     private final VectorStore vectorStore;
     private final FileStorage fileStorage;
     private final DocumentParser documentParser;
+    private final DocumentReranker reranker;
     private final AiKnowledgeMapper knowledgeMapper;
     private final AiKnowledgeDocumentMapper documentMapper;
     private final AiKnowledgeSegmentMapper segmentMapper;
@@ -139,6 +143,7 @@ public class RagServiceImpl implements RagService {
         status.put("storage", fileStorage.describe());
         status.put("supportedExtensions", documentParser.supportedExtensions());
         status.put("vectorStore", vectorStore.getClass().getSimpleName());
+        status.put("reranker", reranker.describe());
         return status;
     }
 
@@ -225,12 +230,19 @@ public class RagServiceImpl implements RagService {
                 : (knowledge != null && knowledge.getSimilarityThreshold() != null
                         ? knowledge.getSimilarityThreshold() : DEFAULT_SIMILARITY_THRESHOLD);
 
-        // 多取一些候选再按 knowledge_id 过滤，避免过滤后不足 topK 条
-        List<Document> candidates = vectorStore.similaritySearch(SearchRequest.builder()
+        // 多知识库原生过滤：下推到 Qdrant payload（knowledge_id）在向量层面精确隔离，
+        // 不再“多取 topK*3 再内存过滤”，避免跨库候选挤占配额导致召回不足
+        SearchRequest.Builder request = SearchRequest.builder()
                 .query(query)
-                .topK(knowledgeId != null ? limit * 3 : limit)
-                .similarityThreshold(threshold)
-                .build());
+                .topK(limit)
+                .similarityThreshold(threshold);
+        if (knowledgeId != null) {
+            Filter.Expression filter = new FilterExpressionBuilder()
+                    .eq("knowledge_id", String.valueOf(knowledgeId))
+                    .build();
+            request.filterExpression(filter);
+        }
+        List<Document> candidates = vectorStore.similaritySearch(request.build());
 
         List<SearchHit> hits = new ArrayList<>();
         for (Document doc : candidates) {
@@ -241,12 +253,10 @@ public class RagServiceImpl implements RagService {
             Long segmentId = parseLong(doc.getMetadata().get("segment_id"));
             Long documentId = parseLong(doc.getMetadata().get("document_id"));
             double score = doc.getScore() != null ? doc.getScore() : 0D;
-            hits.add(new SearchHit(segmentId, documentId, doc.getText(), score));
-            if (hits.size() >= limit) {
-                break;
-            }
+            hits.add(new SearchHit(segmentId, documentId, doc.getText(), score, score));
         }
-        return hits;
+        // 召回后二次精排：向量库负责找得到，重排器负责排得准
+        return reranker.rerank(query, hits, limit);
     }
 
     @Override

@@ -37,6 +37,7 @@ public interface RagService {
 
     int rebuildIndex();
 
-    record SearchHit(Long segmentId, Long documentId, String content, double score) {
+    /** score 为向量库相似度分，rerankScore 为召回后重排分（未启用重排时与 score 相同） */
+    record SearchHit(Long segmentId, Long documentId, String content, double score, double rerankScore) {
     }
 }

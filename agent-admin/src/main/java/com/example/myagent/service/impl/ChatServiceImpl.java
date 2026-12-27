@@ -191,8 +191,8 @@ public class ChatServiceImpl implements ChatService {
                 .append("【参考资料】\n");
         for (int i = 0; i < hits.size(); i++) {
             RagService.SearchHit hit = hits.get(i);
-            sb.append('[').append(i + 1).append("] (相似度 ")
-                    .append(String.format("%.2f", hit.score())).append(") ")
+            sb.append('[').append(i + 1).append("] (重排分 ")
+                    .append(String.format("%.2f", hit.rerankScore())).append(") ")
                     .append(hit.content()).append('\n');
         }
         return sb.toString();

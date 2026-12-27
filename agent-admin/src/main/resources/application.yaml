@@ -35,6 +35,11 @@ my-agent:
       host: 127.0.0.1
       port: 6334
       collection: my_agent_knowledge
+    # 召回后重排：语义分 + 词法命中分加权，提升数字/专有名词类问题引用准确率
+    rerank:
+      enabled: true
+      semantic-weight: 0.65
+      lexical-weight: 0.35
     # 原始文件对象存储（S3 兼容，可平替阿里云 OSS / 腾讯云 COS）
     minio:
       enabled: true

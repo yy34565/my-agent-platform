@@ -14,7 +14,7 @@
 | **SSE 流式对话** | `Flux<ServerSentEvent<String>>` 全链路响应式，15 秒心跳保活，`boundedElastic` 隔离阻塞调用，统一 SSE 帧协议 |
 | **多轮会话记忆** | 用户消息先落库再查历史上下文，按 `maxContexts` 截取，流式完成后按 `replyId` 落 assistant 消息 |
 | **三轨工具合流** | `@Tool` Java 工具 + `SKILL.md` 动态技能 + MCP 外部工具，统一转换为 `ToolCallback[]` 注入 `ChatOptions` |
-| **RAG 知识库（完整版）** | 原件存 MinIO → Apache Tika 解析 PDF/DOCX/TXT → 按段落切片 → Ollama `bge-m3` 本地向量化 → Qdrant 持久化检索 → Top-K 参考资料注入 Prompt，回答附带引用编号；面向 `VectorStore` 与 S3 抽象编程，可平滑迁移 |
+| **RAG 知识库（完整版）** | 原件存 MinIO → Apache Tika 解析 PDF/DOCX/TXT → 按段落切片 → Ollama `bge-m3` 本地向量化 → Qdrant 按知识库 payload 过滤检索 → 语义+词法混合重排 → Top-K 参考资料注入 Prompt，回答附带引用编号；面向 `VectorStore` 与 S3 抽象编程，可平滑迁移 |
 | **技能热加载** | 2 秒指纹扫描 `skills/` 目录，新增或修改 Markdown 技能无需重启服务即可生效 |
 | **ReAct 自主规划** | Planner → ReAct → Reflector → Summarizer 四阶段，带最大迭代、单步重试、事实压缩三道护栏 |
 | **DAG 工作流引擎** | 节点 / 边 / 执行 / 检查点持久化，SpEL 条件路由、人工审批挂起、`maxSteps` 熔断、Checkpoint 回溯 |
@@ -213,6 +213,7 @@ mvn spring-boot:run
 - **中文编码**：Windows 下启动 Python MCP 子进程时注入 `PYTHONIOENCODING=utf-8`、`PYTHONUTF8=1`，Python 侧 `sys.stdout.reconfigure(encoding="utf-8")` 且 `json.dumps(ensure_ascii=True)`，避免管道 UTF-8 解码出现乱码。
 - **RAG 抽象与可迁移性**：`RagServiceImpl` 只依赖 Spring AI `VectorStore` 与自定义 `FileStorage` / `DocumentParser` 接口。向量库从内存 `SimpleVectorStore` 平滑切到 Qdrant、对象存储从 MinIO 换到 OSS/COS，业务代码零改动；启动时从 MySQL `ai_knowledge_segment` 自动重建索引。
 - **WebFlux 文件上传**： multipart 表单字段用 `@RequestPart`、文件用 `FilePart` + `DataBufferUtils.join()` 读取字节（`@RequestParam` 与 `MultipartFile` 在 WebFlux 中对二进制 part 会报 415）；删除文档时同步清理 Qdrant 向量与 MinIO 原件，解析失败则回滚数据库并删除已上传对象。
+- **多知识库隔离与混合重排**：`SearchRequest.filter()` 下推 `knowledge_id` 到 Qdrant payload，在向量层面精确隔离，避免跨库候选挤占 Top-K；召回后的 `DocumentReranker` 将语义相似度与词法命中分（数字/英文 1.6 倍权重，中文 2-gram）加权融合，改善金额、编号等精确条件类问题的引用排序。接口化后可直接替换为 Cross-Encoder 模型，`my-agent.rag.rerank.enabled=false` 可关闭做 A/B 对比。
 - **安全边界**：API 密钥通过 `spring.config.import` 从主目录外部文件加载；数据库密码由环境变量注入；`.gitignore` 已排除构建产物、IDE 配置与本地临时文件。
 
 ---

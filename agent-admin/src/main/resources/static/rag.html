@@ -202,7 +202,8 @@ async function loadEmbedStatus() {
 async function loadStorageStatus() {
   try {
     const d = await api('/api/rag/storage/status');
-    $('storage-text').textContent = d.minioAvailable ? '对象存储在线' : '对象存储离线';
+    $('storage-text').textContent = (d.minioAvailable ? '对象存储在线' : '对象存储离线')
+      + ' · ' + (d.vectorStore || 'VectorStore') + ' · 重排 ' + (d.reranker || 'unknown');
     $('storage-pill').classList.toggle('off', !d.minioAvailable);
     $('upload-formats').textContent = d.supportedExtensions || '支持常见文档';
   } catch (e) {
@@ -355,7 +356,7 @@ $('btn-search').onclick = async () => {
       + '&topK=' + $('q-topk').value + '&similarityThreshold=' + $('q-threshold').value);
     $('hit-list').innerHTML = hits.length ? hits.map((h, i) =>
       '<div class="hit"><div class="seg-head"><span class="tag">#' + (i + 1) + ' 片段 ' + h.segmentId + '</span>' +
-      '<span class="score">相似度 ' + h.score.toFixed(4) + '</span></div>' + esc(h.content) + '</div>').join('')
+      '<span class="score">重排 ' + (h.rerankScore ?? h.score).toFixed(4) + ' · 语义 ' + h.score.toFixed(4) + '</span></div>' + esc(h.content) + '</div>').join('')
       : '<span class="notice">未命中任何片段，可调低相似度阈值或先入库相关文档。</span>';
   } catch (err) { showMsg(err.message, false); }
 };
