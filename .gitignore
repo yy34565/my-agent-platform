@@ -1,6 +1,8 @@
 # Build output
 target/
 **/target/
+agent-web/node_modules/
+agent-web/dist/
 *.jar
 *.war
 *.class

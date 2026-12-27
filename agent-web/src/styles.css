@@ -1,0 +1,75 @@
+:root {
+  --ma-primary: #2563eb;
+  --ma-bg: #f5f7fb;
+  --ma-border: #e5e9f2;
+  --ma-text: #1f2937;
+  --ma-muted: #6b7280;
+  --el-color-primary: #2563eb;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body {
+  background: var(--ma-bg);
+  color: var(--ma-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+}
+
+.page { padding: 20px 24px 32px; }
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  gap: 12px;
+}
+.page-title { font-size: 20px; font-weight: 600; margin: 0; }
+.page-desc { color: var(--ma-muted); font-size: 13px; margin: 4px 0 0; }
+
+.card-box {
+  background: #fff;
+  border: 1px solid var(--ma-border);
+  border-radius: 10px;
+  padding: 18px;
+}
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.muted { color: var(--ma-muted); }
+.tag-ok { color: #059669; font-weight: 600; }
+.tag-off { color: #dc2626; font-weight: 600; }
+
+.md-body { line-height: 1.75; word-break: break-word; }
+.md-body p { margin: 0 0 10px; }
+.md-body pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.md-body code {
+  background: #f1f5f9;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.md-body pre code { background: transparent; padding: 0; }
+.md-body ul, .md-body ol { padding-left: 20px; margin: 0 0 10px; }
+.md-body table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+.md-body th, .md-body td { border: 1px solid var(--ma-border); padding: 6px 10px; text-align: left; }
+
+pre.json-view {
+  background: #f8fafc;
+  border: 1px solid var(--ma-border);
+  border-radius: 8px;
+  padding: 12px;
+  max-height: 360px;
+  overflow: auto;
+  font-size: 12px;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.el-table .cell { line-height: 1.5; }

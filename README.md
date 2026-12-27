@@ -19,8 +19,8 @@
 | **ReAct 自主规划** | Planner → ReAct → Reflector → Summarizer 四阶段，带最大迭代、单步重试、事实压缩三道护栏 |
 | **DAG 工作流引擎** | 节点 / 边 / 执行 / 检查点持久化，SpEL 条件路由、人工审批挂起、`maxSteps` 熔断、Checkpoint 回溯 |
 | **MCP 客户端** | 支持 Stdio / SSE / Streamable HTTP 三种传输，连接池与握手工具发现，`SyncMcpToolCallbackProvider` 自动转换 |
-| **JWT 鉴权与令牌黑名单** | `system_users` BCrypt 校验签发 12 小时 JWT，WebFlux 过滤器统一拦截 `/api/**`，登出将 token 写入 Redis 黑名单（TTL 为令牌剩余有效期）立即失效；前端 `auth.js` 透明注入 Bearer token，EventSource 兼容 `?token=` |
-| **统一 Web 控制台** | 左侧导航 + 实时仪表盘 + iframe 懒加载子页，一处进入全部功能 |
+| **JWT 鉴权与令牌黑名单** | `system_users` BCrypt 校验签发 12 小时 JWT，WebFlux 过滤器统一拦截 `/api/**`，登出将 token 写入 Redis 黑名单（TTL 为令牌剩余有效期）立即失效；前端 axios 拦截器透明注入 Bearer token，EventSource 兼容 `?token=` |
+| **Vue3 管理后台** | 独立 `agent-web` 工程（Vue 3 + TypeScript + Vite + Element Plus），覆盖仪表盘、SSE 对话、模型/工具/技能、ReAct、DAG 工作流、MCP、RAG 知识库全部页面；构建产物由 Spring Boot 单端口托管，History 路由刷新自动转发 `/index.html`，旧静态页归档在 `/legacy/` |
 
 ---
 
@@ -32,7 +32,7 @@
 | AI | Spring AI 1.1.7、Spring AI Alibaba 1.1.2.0、ToolCallingManager |
 | 数据与工具 | MyBatis-Plus、MySQL 8、Redis 7（短期记忆 + JWT 黑名单）、MinIO（S3 对象存储）、Apache Tika、MCP SDK、Hutool JWT/BCrypt、Jackson |
 | 向量检索 | Ollama（`bge-m3` 1024 维）、Spring AI `VectorStore` / Qdrant（HNSW + Cosine） |
-| 前端 | 原生 HTML / CSS / JavaScript、EventSource (SSE) |
+| 前端 | Vue 3.5、TypeScript、Vite 8、Element Plus、Vue Router、Axios、marked、EventSource (SSE) |
 
 ---
 
@@ -40,7 +40,7 @@
 
 ```mermaid
 flowchart LR
-    UI[Web 控制台<br/>index.html] --> API[Spring WebFlux Controller]
+    UI[Vue3 + Element Plus<br/>agent-web] --> API[Spring WebFlux Controller]
 
     API --> FACTORY[AiModelFactory<br/>多模型策略工厂]
     API --> CHAT[ChatServiceImpl<br/>SSE + 心跳 + 记忆]
@@ -74,6 +74,7 @@ flowchart LR
 
 - JDK 21
 - Maven 3.9+
+- Node.js 20+（仅二次开发前端时需要；构建产物已内置在 `static/`）
 - MySQL 8.0+
 - Python 3.10+（仅用于示例 MCP Server）
 - Ollama（用于 RAG 向量化，执行 `ollama pull bge-m3`，默认 `localhost:11434`）
@@ -126,10 +127,22 @@ mvn spring-boot:run
 
 启动后访问：
 
-- 统一控制台：<http://localhost:8081/>
+- Vue3 管理后台：<http://localhost:8081/>（默认 `admin / 123456`）
+- 旧版静态页：<http://localhost:8081/legacy/index.html>
 - 健康检查：<http://localhost:8081/api/health>
 
 > `init.sql` 预置了 4 个模型：`1/2` 为通义千问，`3` 为 DeepSeek-V3，`4` 为 DeepSeek-R1。调用接口时 `modelId=3` 可直接体验 DeepSeek。
+
+### 5. 前端二次开发（可选）
+
+```bash
+cd agent-web
+npm install
+npm run dev       # 开发服务器 http://localhost:9000，/api 自动代理到 8081
+npm run build     # 构建产物在 agent-web/dist
+```
+
+将 `agent-web/dist/` 内容复制到 `agent-admin/src/main/resources/static/` 即可随 jar 一起发布；后端 `SpaWebFilter` 会把无扩展名的前端路由自动转发到 `/index.html`。
 
 ---
 
@@ -139,7 +152,13 @@ mvn spring-boot:run
 .
 ├── init.sql                          # 数据库建表与初始数据
 ├── infra/
-│   └── docker-compose.yml            # Qdrant + MinIO 基础设施（命名卷持久化）
+│   └── docker-compose.yml            # Qdrant + MinIO + Redis 基础设施（命名卷持久化）
+├── agent-web/                        # Vue3 + Element Plus 管理后台
+│   ├── package.json / vite.config.ts
+│   └── src/
+│       ├── api/ / utils/             # axios JWT 拦截器、SSE 封装
+│       ├── layout/ / router/         # 侧边栏布局与路由守卫
+│       └── views/                    # dashboard / chat / models / tools / skills / react / graph / mcp / knowledge / login
 ├── skills/                           # Markdown 动态技能（热加载）
 │   ├── datetime_provider.md
 │   ├── discount_calculator.md
@@ -163,7 +182,7 @@ mvn spring-boot:run
         │   └── util/                 # ReactiveStreamUtils 心跳保活
         └── resources/
             ├── application.yaml
-            └── static/               # index / chat / rag / react / graph / mcp 页面
+            └── static/               # Vue3 构建产物（index.html + assets/），legacy/ 为旧版静态页
 ```
 
 ---
