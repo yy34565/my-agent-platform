@@ -16,9 +16,9 @@
         MinIO {{ storage.minioAvailable ? '在线' : '离线' }}
       </el-tag>
       <span class="muted">向量库：<b class="mono">{{ storage.vectorStore || '-' }}</b></span>
-      <span class="muted">桶：<b class="mono">{{ storage.bucket || '-' }}</b></span>
+      <span class="muted">存储：<b class="mono">{{ storage.storage || '-' }}</b></span>
       <span class="muted">重排：<b class="mono">{{ storage.reranker || '-' }}</b></span>
-      <span class="muted">支持格式：{{ (storage.supportedExtensions || []).join(' / ') }}</span>
+      <span class="muted">支持格式：{{ formatExtensions(storage.supportedExtensions) }}</span>
     </div>
 
     <el-row :gutter="14">
@@ -197,6 +197,11 @@ const uploadName = ref('')
 const uploadFileObj = ref<File | null>(null)
 const textDialog = ref(false)
 const textForm = ref<any>({ knowledgeId: null, name: '', content: '' })
+
+function formatExtensions(v: any) {
+  if (Array.isArray(v)) return v.join(' / ') || '-'
+  return String(v || '-')
+}
 
 function kbName(id: number) {
   return knowledgeList.value.find(k => k.id === id)?.name || ('#' + id)

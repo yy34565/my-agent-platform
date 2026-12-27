@@ -33,13 +33,13 @@
               <span :class="storage?.minioAvailable ? 'tag-ok' : 'tag-off'">
                 {{ storage?.minioAvailable ? '在线' : '离线' }}
               </span>
-              <span class="muted"> · 桶 {{ storage?.bucket || '-' }}</span>
+              <span class="muted"> · {{ storage?.storage || '-' }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="混合重排">
               <span class="mono">{{ storage?.reranker || '-' }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="支持文档格式">
-              <span class="muted">{{ (storage?.supportedExtensions || []).join(', ') || '-' }}</span>
+              <span class="muted">{{ formatExtensions(storage?.supportedExtensions) }}</span>
             </el-descriptions-item>
           </el-descriptions>
         </div>
@@ -76,6 +76,11 @@ const tools = ref<string[]>([])
 const counts = ref({ models: 0, skills: 0, conversations: 0, knowledge: 0, documents: 0, mcp: 0, graph: 0 })
 const stats = ref<any[]>([])
 
+function formatExtensions(v: any) {
+  if (Array.isArray(v)) return v.join(', ') || '-'
+  return String(v || '-')
+}
+
 function renderStats() {
   const c = counts.value
   stats.value = [
@@ -104,7 +109,7 @@ async function loadAll() {
       request.get('/graph/templates')
     ])
     const val = (r: PromiseSettledResult<any>) => r.status === 'fulfilled' ? r.value?.data : null
-    health.value = val(h)
+    health.value = h.status === 'fulfilled' ? h.value : null
     storage.value = val(st) || {}
     tools.value = val(tl) || []
     counts.value = {

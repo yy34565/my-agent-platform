@@ -22,6 +22,11 @@ public class SpaWebFilter implements WebFilter {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String path = exchange.getRequest().getURI().getPath();
+        // 入口 HTML 禁止缓存，避免重新构建后浏览器仍加载旧版 js 白屏
+        if (path.equals("/") || path.equals("/index.html")) {
+            exchange.getResponse().getHeaders().setCacheControl(
+                    org.springframework.http.CacheControl.noStore().mustRevalidate());
+        }
         if (!HttpMethod.GET.equals(exchange.getRequest().getMethod())
                 || path.equals("/")
                 || path.startsWith("/api/")
