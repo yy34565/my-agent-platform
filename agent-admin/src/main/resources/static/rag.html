@@ -81,10 +81,11 @@
   <div class="top">
     <div>
       <h1>RAG 知识库管理</h1>
-      <p class="sub">文档切片 → Ollama <code>bge-m3</code> 向量化 → <code>SimpleVectorStore</code> 入库 → 相似度检索 → 注入对话 Prompt</p>
+      <p class="sub">原件存 <code>MinIO</code> → Tika 解析 → 切片 → Ollama <code>bge-m3</code> 向量化 → <code>Qdrant</code> → 相似度检索注入对话 Prompt</p>
     </div>
     <div class="row">
       <span class="pill" id="embed-pill"><span class="dot"></span><span id="embed-text">检测向量引擎…</span></span>
+      <span class="pill" id="storage-pill"><span class="dot"></span><span id="storage-text">检测对象存储…</span></span>
       <button class="btn" id="btn-test">Embedding 自检</button>
       <button class="btn" id="btn-rebuild">重建索引</button>
     </div>
@@ -104,6 +105,17 @@
     <!-- 右：文档 -->
     <div class="card">
       <h2>文档入库 <span class="tag" id="current-kb">未选择知识库</span></h2>
+      <div style="border:1px dashed var(--line);border-radius:9px;padding:12px 14px;margin-bottom:14px;background:#fafcff">
+        <div class="row" style="justify-content:space-between;margin-bottom:9px">
+          <strong style="font-size:13px">上传真实文件</strong>
+          <span class="tag" id="upload-formats">检测支持格式…</span>
+        </div>
+        <div class="row">
+          <input type="file" id="upload-file" style="flex:1;min-width:220px;font-size:12px;padding:6px">
+          <button class="btn primary" id="btn-upload">上传并解析入库</button>
+        </div>
+        <div class="notice" style="margin-top:7px">原件保存到 MinIO，正文由 Apache Tika 自动抽取后切片；删除文档时原件与向量同步清理。</div>
+      </div>
       <div class="doc-list" id="doc-list"><span class="notice">请选择左侧知识库</span></div>
       <div class="field">
         <label>文档标题</label>
@@ -150,7 +162,7 @@
     <div id="hit-list"><span class="notice">选择知识库并输入问题后点击「检索」，可直接查看命中的片段与相似度分数。</span></div>
   </div>
 
-  <p class="notice">说明：当前索引保存在 Java 进程内存（<code>SimpleVectorStore</code>），服务启动时会从 MySQL <code>ai_knowledge_segment</code> 自动重建；后续切换到 Qdrant 时只需替换 <code>VectorStore</code> Bean，本页与业务代码无需改动。</p>
+  <p class="notice">说明：向量索引持久化在 Docker <code>Qdrant</code>，原始文件保存在 <code>MinIO</code>，分段文本与元数据在 MySQL；三者各司其职，存储实现面向 <code>VectorStore</code> 与 S3 抽象，切换组件无需改动业务逻辑。</p>
 </div>
 
 <script>
@@ -187,6 +199,18 @@ async function loadEmbedStatus() {
   }
 }
 
+async function loadStorageStatus() {
+  try {
+    const d = await api('/api/rag/storage/status');
+    $('storage-text').textContent = d.minioAvailable ? '对象存储在线' : '对象存储离线';
+    $('storage-pill').classList.toggle('off', !d.minioAvailable);
+    $('upload-formats').textContent = d.supportedExtensions || '支持常见文档';
+  } catch (e) {
+    $('storage-text').textContent = '对象存储状态未知';
+    $('storage-pill').classList.add('off');
+  }
+}
+
 async function loadKnowledge(preferId) {
   kbs = await api('/api/rag/knowledge');
   selectedKbId = preferId || selectedKbId || (kbs.length ? kbs[0].id : null);
@@ -207,7 +231,8 @@ async function loadDocuments(kbId) {
   $('doc-list').innerHTML = docs.length ? docs.map(d =>
     '<div class="doc-item">' +
     '<span class="name" data-doc="' + d.id + '" title="点击查看切片">' + esc(d.name) + '</span>' +
-    '<span class="meta">' + (d.contentLength || 0) + ' 字</span>' +
+    '<span class="meta">' + (d.contentLength || 0) + ' 字 · ' + esc(d.splitStrategy || 'paragraph') + '</span>' +
+    (d.url ? '<button class="btn" data-dl="' + d.id + '" title="下载 MinIO 原件">原件</button>' : '') +
     '<button class="btn danger" data-del="' + d.id + '">删除</button>' +
     '</div>').join('') : '<span class="notice">该知识库还没有文档，在下方粘贴内容入库</span>';
 }
@@ -229,6 +254,11 @@ $('kb-list').addEventListener('click', async e => {
   await loadKnowledge(selectedKbId);
 });
 $('doc-list').addEventListener('click', async e => {
+  const dl = e.target.closest('[data-dl]');
+  if (dl) {
+    window.location.href = '/api/rag/documents/' + dl.dataset.dl + '/download';
+    return;
+  }
   const del = e.target.closest('[data-del]');
   if (del) {
     if (!confirm('确认删除该文档及其向量索引？')) return;
@@ -273,6 +303,30 @@ $('file-input').onchange = e => {
   reader.readAsText(file, 'utf-8');
 };
 
+$('btn-upload').onclick = async () => {
+  if (!selectedKbId) { showMsg('请先创建并选择知识库', false); return; }
+  const file = $('upload-file').files[0];
+  if (!file) { showMsg('请先选择要上传的文件', false); return; }
+  const btn = $('btn-upload');
+  btn.disabled = true;
+  $('doc-status').textContent = '上传原件并解析中…';
+  try {
+    const form = new FormData();
+    form.append('knowledgeId', String(selectedKbId));
+    form.append('file', file);
+    const r = await fetch('/api/rag/documents/upload', { method: 'POST', body: form });
+    const d = await r.json();
+    if (!r.ok || (d.code !== undefined && d.code !== 200 && d.code !== 0)) {
+      throw new Error(d.msg || d.message || '上传失败: ' + r.status);
+    }
+    const doc = d.data;
+    $('upload-file').value = '';
+    showMsg('上传成功：' + doc.name + '（原件已存 MinIO，解析 ' + doc.contentLength + ' 字，可点「原件」下载）');
+    await loadDocuments(selectedKbId);
+  } catch (err) { showMsg(err.message, false); }
+  finally { btn.disabled = false; $('doc-status').textContent = ''; }
+};
+
 $('btn-doc-add').onclick = async () => {
   if (!selectedKbId) { showMsg('请先创建并选择知识库', false); return; }
   const content = $('doc-content').value.trim();
@@ -315,6 +369,7 @@ $('btn-rebuild').onclick = async () => {
 };
 
 loadEmbedStatus();
+loadStorageStatus();
 loadKnowledge().catch(err => showMsg(err.message, false));
 </script>
 <script>

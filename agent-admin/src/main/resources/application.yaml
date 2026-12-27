@@ -12,6 +12,9 @@ spring:
     username: root
     password: ${MYSQL_PASSWORD:123456}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  codec:
+    # WebFlux 内存缓冲上限，支持上传较大的 PDF/DOCX（默认 1MB 不够）
+    max-in-memory-size: 20MB
   ai:
     # Embedding 走本地 Ollama，避免 DashScope 欠费；后续切换云端只需改为 dashscope
     model:
@@ -24,6 +27,21 @@ spring:
 my-agent:
   # 动态技能目录：往该目录丢 .md 文件即可热加载为 ToolCallback，无需重启服务
   skills-dir: D:/my-agent/skills
+  rag:
+    # 向量库实现：qdrant（Docker 持久化）| simple（内存，无需 Docker）
+    vector-store: qdrant
+    qdrant:
+      # Windows + Docker Desktop 端口映射只监听 IPv4，必须用 127.0.0.1 而非 localhost（否则 Java 解析到 ::1 超时）
+      host: 127.0.0.1
+      port: 6334
+      collection: my_agent_knowledge
+    # 原始文件对象存储（S3 兼容，可平替阿里云 OSS / 腾讯云 COS）
+    minio:
+      enabled: true
+      endpoint: http://127.0.0.1:9000
+      access-key: minioadmin
+      secret-key: minioadmin
+      bucket: my-agent-knowledge
 
 mybatis-plus:
   configuration:

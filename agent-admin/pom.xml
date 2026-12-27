@@ -103,6 +103,39 @@
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-ollama</artifactId>
         </dependency>
+        <!-- Qdrant 向量库：完整版 RAG 的持久化向量存储（不引 starter 以避免自动配置与自定义 Bean 冲突） -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-qdrant-store</artifactId>
+        </dependency>
+        <!-- qdrant-client 把 grpc-api 声明为 runtime，编译期显式引入 -->
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-api</artifactId>
+            <version>1.65.1</version>
+        </dependency>
+        <!-- MinIO Java SDK：S3 兼容对象存储，保存原始文件 -->
+        <dependency>
+            <groupId>io.minio</groupId>
+            <artifactId>minio</artifactId>
+            <version>8.6.0</version>
+        </dependency>
+        <!-- minio 8.6.0 声明 okhttp 5.1.0（空壳 jar），固定到 4.12.0 完整实现 -->
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>okhttp</artifactId>
+            <version>4.12.0</version>
+        </dependency>
+        <!-- Tika 文档解析：PDF / DOCX / TXT / HTML 统一抽取正文 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-tika-document-reader</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.tika</groupId>
+            <artifactId>tika-parsers-standard-package</artifactId>
+            <version>3.3.0</version>
+        </dependency>
         <!-- MCP 客户端：动态连接外部 MCP Server 并把其工具转成 ToolCallback -->
         <dependency>
             <groupId>org.springframework.ai</groupId>

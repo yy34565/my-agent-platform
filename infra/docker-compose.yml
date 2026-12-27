@@ -1,0 +1,39 @@
+# 完整版 RAG 基础设施：Qdrant 向量库 + MinIO 对象存储
+# 启动：cd infra && docker compose up -d
+# 只起向量库：docker compose up -d qdrant
+# 停止：cd infra && docker compose down
+#
+# 国内网络若直连 Docker Hub 超时，先用华为云 SWR 同步仓库拉取再打回标准标签：
+#   docker pull swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z
+#   docker tag  swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z minio/minio:RELEASE.2025-04-22T22-12-26Z
+# Qdrant 可用 DaoCloud 加速：docker.m.daocloud.io/qdrant/qdrant:v1.15.4
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    container_name: my-agent-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"   # REST API / Web UI
+      - "6334:6334"   # gRPC（Java 客户端使用）
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: "6334"
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: my-agent-minio
+    restart: unless-stopped
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # Web Console
+    volumes:
+      - minio_data:/data
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+
+volumes:
+  qdrant_storage:
+  minio_data:
