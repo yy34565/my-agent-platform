@@ -12,6 +12,14 @@ spring:
     username: root
     password: ${MYSQL_PASSWORD:123456}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      database: 1
+      # 生产部署时可改用 ${REDIS_PASSWORD:}，本地 Docker 默认无密码
+      password: ${REDIS_PASSWORD:}
+      timeout: 3s
   codec:
     # WebFlux 内存缓冲上限，支持上传较大的 PDF/DOCX（默认 1MB 不够）
     max-in-memory-size: 20MB

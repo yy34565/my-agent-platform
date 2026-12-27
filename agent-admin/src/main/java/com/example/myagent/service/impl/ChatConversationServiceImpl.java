@@ -6,6 +6,7 @@ import com.example.myagent.domain.AiChatMessage;
 import com.example.myagent.mapper.AiChatConversationMapper;
 import com.example.myagent.mapper.AiChatMessageMapper;
 import com.example.myagent.service.ChatConversationService;
+import com.example.myagent.service.ChatHistoryCache;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +25,7 @@ public class ChatConversationServiceImpl implements ChatConversationService {
 
     private final AiChatConversationMapper conversationMapper;
     private final AiChatMessageMapper messageMapper;
+    private final ChatHistoryCache chatHistoryCache;
 
     @Override
     public List<AiChatConversation> listConversations() {
@@ -64,6 +66,7 @@ public class ChatConversationServiceImpl implements ChatConversationService {
         messageMapper.delete(Wrappers.<AiChatMessage>lambdaQuery()
                 .eq(AiChatMessage::getConversationId, id));
         conversationMapper.deleteById(id);
+        chatHistoryCache.evict(id);
     }
 
     @Override
@@ -81,6 +84,10 @@ public class ChatConversationServiceImpl implements ChatConversationService {
                 .replyId(replyId)
                 .build();
         messageMapper.insert(message);
+        AiChatConversation conversation = conversationMapper.selectById(conversationId);
+        int maxContexts = conversation != null && conversation.getMaxContexts() != null
+                ? conversation.getMaxContexts() : 20;
+        chatHistoryCache.append(conversationId, maxContexts, message, () -> listMessages(conversationId));
         return message;
     }
 }

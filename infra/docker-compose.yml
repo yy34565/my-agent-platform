@@ -1,6 +1,6 @@
-# 完整版 RAG 基础设施：Qdrant 向量库 + MinIO 对象存储
+# 基础设施：Qdrant 向量库 + MinIO 对象存储 + Redis 短期记忆缓存
 # 启动：cd infra && docker compose up -d
-# 只起向量库：docker compose up -d qdrant
+# 只起单个服务：docker compose up -d qdrant / minio / redis
 # 停止：cd infra && docker compose down
 #
 # 国内网络若直连 Docker Hub 超时，先用华为云 SWR 同步仓库拉取再打回标准标签：
@@ -34,6 +34,17 @@ services:
       MINIO_ROOT_PASSWORD: minioadmin
     command: server /data --console-address ":9001"
 
+  redis:
+    image: redis:7-alpine
+    container_name: my-agent-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"   # 会话短期记忆缓存 + JWT 令牌黑名单
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+
 volumes:
   qdrant_storage:
   minio_data:
+  redis_data:

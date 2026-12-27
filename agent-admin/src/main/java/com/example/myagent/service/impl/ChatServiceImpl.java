@@ -18,6 +18,7 @@ import com.example.myagent.mapper.AiChatConversationMapper;
 import com.example.myagent.mapper.AiMcpServerMapper;
 import com.example.myagent.mapper.AiModelMapper;
 import com.example.myagent.service.ChatConversationService;
+import com.example.myagent.service.ChatHistoryCache;
 import com.example.myagent.service.ChatService;
 import com.example.myagent.service.RagService;
 import com.example.myagent.service.SkillRegistry;
@@ -53,7 +54,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 1. 从 ai_model 表读取模型配置（数据库驱动，可运行时切换模型）
  * 2. 若数据库未配置 apikey，则从本地密钥文件按平台自动补齐
  * 3. 通过 ChatOptions 挂载所有 @Tool 工具回调与 Markdown 动态技能，由 ToolCallingManager 自动执行工具循环
- * 4. 会话级多轮上下文：读历史消息拼成 Prompt，流式结束后把问答双方落库
+ * 4. 会话级多轮上下文：短期记忆优先读 Redis 缓存（未命中回源 MySQL 并回填），流式结束后把问答双方落库
  * 5. chat() 一次性返回；stream() SSE 逐字推送 + 15s 心跳保活
  * 6. 可选 RAG：指定 knowledgeId 时先检索 Top-K 片段注入 SystemMessage，并推送 rag 帧展示引用
  * <p>
@@ -73,6 +74,7 @@ public class ChatServiceImpl implements ChatService {
     private final AiModelMapper aiModelMapper;
     private final AiChatConversationMapper conversationMapper;
     private final ChatConversationService conversationService;
+    private final ChatHistoryCache chatHistoryCache;
     private final AiModelFactory aiModelFactory;
     private final ApiKeyProperties apiKeyProperties;
     private final ObjectMapper objectMapper;
@@ -157,7 +159,9 @@ public class ChatServiceImpl implements ChatService {
             userMessageId = userMessage.getId();
 
             int maxContexts = conversation.getMaxContexts() == null ? 20 : conversation.getMaxContexts();
-            List<AiChatMessage> history = conversationService.listMessages(conversationId);
+            // 短期记忆优先读 Redis 缓存，未命中回源 MySQL 并回填（Redis 不可用时自动降级）
+            List<AiChatMessage> history = chatHistoryCache.load(
+                    conversationId, maxContexts, () -> conversationService.listMessages(conversationId));
             int from = Math.max(0, history.size() - maxContexts);
             for (AiChatMessage item : history.subList(from, history.size())) {
                 if ("assistant".equals(item.getType())) {
