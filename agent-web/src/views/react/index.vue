@@ -67,7 +67,7 @@ function run() {
     maxSteps: String(maxSteps.value),
     useTools: String(useTools.value)
   })
-  es = openSse('/react/stream?' + params.toString(), (frame: SseFrame, source: EventSource) => {
+  es = openSse('/api/react/stream?' + params.toString(), (frame: SseFrame, source: EventSource) => {
     if (frame.type === 'heartbeat') return
     if (frame.type === 'message') output.value += frame.content || ''
     else if (frame.type === 'error') { output.value += '\n\n[错误] ' + frame.content; running.value = false; source.close() }

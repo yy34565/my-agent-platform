@@ -179,7 +179,7 @@ function send() {
   })
   if (knowledgeId.value) params.set('knowledgeId', String(knowledgeId.value))
 
-  es = openSse('/chat/stream?' + params.toString(), (frame: SseFrame, source: EventSource) => {
+  es = openSse('/api/chat/stream?' + params.toString(), (frame: SseFrame, source: EventSource) => {
     if (frame.type === 'heartbeat') return
     if (frame.type === 'rag') {
       try { assistant.ragHits = JSON.parse(frame.content) } catch { /* ignore */ }
@@ -196,7 +196,12 @@ function send() {
       refreshConversations()
     }
   }, () => {
+    const wasStreaming = streaming.value
     streaming.value = false
+    if (wasStreaming && !assistant.content) {
+      assistant.content = '[连接中断] 流式服务未响应，请重试'
+      ElMessage.error('流式连接失败，请检查后端服务后重试')
+    }
   })
 }
 

@@ -11,8 +11,10 @@ export function openSse(
   onFrame: (frame: SseFrame, es: EventSource) => void,
   onClose?: () => void
 ): EventSource {
-  const sep = path.includes('?') ? '&' : '?'
-  const url = path + sep + 'token=' + encodeURIComponent(getToken())
+  // axios 有 baseURL: '/api'，原生 EventSource 没有，这里统一补齐前缀
+  const apiPath = path.startsWith('/api/') ? path : '/api' + path
+  const sep = apiPath.includes('?') ? '&' : '?'
+  const url = apiPath + sep + 'token=' + encodeURIComponent(getToken())
   const es = new EventSource(url)
   es.addEventListener('message', (ev: MessageEvent) => {
     try {
