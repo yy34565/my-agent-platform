@@ -130,6 +130,7 @@
     .grid2 { grid-template-columns: 1fr; }
   }
 </style>
+<script src="/auth.js"></script>
 </head>
 <body>
 <div class="app">
@@ -185,7 +186,9 @@
       </div>
       <div class="top-right">
         <span class="pill" id="health-pill"><span class="dot"></span><span id="health-text">检测中…</span></span>
+        <span class="pill" id="user-pill">未登录</span>
         <button class="btn" id="btn-refresh">刷新数据</button>
+        <button class="btn" id="btn-logout">退出登录</button>
       </div>
     </header>
 
@@ -365,6 +368,16 @@ document.addEventListener('click', e => {
   if (el) switchView(el.dataset.go);
 });
 document.getElementById('btn-refresh').addEventListener('click', loadDashboard);
+document.getElementById('btn-logout').addEventListener('click', () => window.Auth.logout());
+async function loadUserInfo() {
+  try {
+    const r = await fetch('/api/auth/get-info');
+    const d = await r.json();
+    document.getElementById('user-pill').textContent = d.code === 0
+      ? (d.data.nickname || d.data.username) + ' · 已登录' : '未登录';
+  } catch (e) { document.getElementById('user-pill').textContent = '未登录'; }
+}
+loadUserInfo();
 document.getElementById('btn-refresh-skills').addEventListener('click', async () => {
   await fetch('/api/skills/refresh', { method: 'POST' });
   loadDashboard();

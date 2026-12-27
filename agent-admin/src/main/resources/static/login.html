@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>my-agent · 登录</title>
+<style>
+  :root {
+    --bg: #f5f7fb; --card: #ffffff; --line: #e2e8f0; --text: #1e293b;
+    --muted: #64748b; --blue: #2563eb; --blue-soft: #eff6ff; --red: #dc2626; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "Segoe UI", sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .card { width: 100%; max-width: 380px; background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 32px 30px; box-shadow: 0 12px 32px rgba(15, 23, 42, .06); }
+  .brand { display: flex; align-items: center; gap: 11px; margin-bottom: 24px; }
+  .mark { width: 38px; height: 38px; border-radius: 10px; background: var(--blue);
+    display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 17px; }
+  h1 { font-size: 19px; margin: 0; font-weight: 600; }
+  .sub { font-size: 12px; color: var(--muted); margin: 3px 0 0; }
+  label { display: block; font-size: 12.5px; color: #475569; margin: 0 0 6px; }
+  input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+    font-size: 14px; font-family: inherit; outline: none; margin-bottom: 16px; background: #fff; }
+  input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+  button { width: 100%; padding: 10px; border: 0; border-radius: 8px; background: var(--blue);
+    color: #fff; font-size: 14px; font-weight: 500; cursor: pointer; font-family: inherit; }
+  button:hover { background: #1d4ed8; }
+  button:disabled { opacity: .6; cursor: not-allowed; }
+  .msg { min-height: 20px; font-size: 12.5px; color: var(--red); margin: 0 0 10px; }
+  .tip { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line);
+    font-size: 12px; color: var(--muted); line-height: 1.7; }
+  code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; color: var(--text); }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="brand">
+    <div class="mark">A</div>
+    <div><h1>my-agent 控制台</h1><p class="sub">JWT 鉴权 · Redis 令牌黑名单</p></div>
+  </div>
+  <form id="form">
+    <label for="username">用户名</label>
+    <input id="username" type="text" value="admin" autocomplete="username" required>
+    <label for="password">密码</label>
+    <input id="password" type="password" value="123456" autocomplete="current-password" required>
+    <p class="msg" id="msg"></p>
+    <button id="btn" type="submit">登 录</button>
+  </form>
+  <div class="tip">本地默认账号 <code>admin</code> / <code>123456</code>（BCrypt 校验）。<br>
+    登录成功后签发 12 小时 JWT，登出即写入 Redis 黑名单立即失效。</div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const redirect = new URLSearchParams(location.search).get('redirect') || '/index.html';
+
+// 已登录则直接跳转
+const existing = localStorage.getItem('my_agent_token');
+if (existing) {
+  fetch('/api/auth/get-info', { headers: { 'Authorization': 'Bearer ' + existing } })
+    .then(r => r.json()).then(d => { if (d.code === 0) location.href = redirect; })
+    .catch(() => {});
+}
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  $('btn').disabled = true;
+  $('msg').textContent = '';
+  try {
+    const r = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value })
+    });
+    const d = await r.json();
+    if (d.code !== 0) throw new Error(d.msg || '登录失败');
+    localStorage.setItem('my_agent_token', d.data.token);
+    location.href = redirect;
+  } catch (err) {
+    $('msg').textContent = err.message;
+  } finally {
+    $('btn').disabled = false;
+  }
+};
+</script>
+</body>
+</html>

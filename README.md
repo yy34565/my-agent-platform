@@ -19,6 +19,7 @@
 | **ReAct 自主规划** | Planner → ReAct → Reflector → Summarizer 四阶段，带最大迭代、单步重试、事实压缩三道护栏 |
 | **DAG 工作流引擎** | 节点 / 边 / 执行 / 检查点持久化，SpEL 条件路由、人工审批挂起、`maxSteps` 熔断、Checkpoint 回溯 |
 | **MCP 客户端** | 支持 Stdio / SSE / Streamable HTTP 三种传输，连接池与握手工具发现，`SyncMcpToolCallbackProvider` 自动转换 |
+| **JWT 鉴权与令牌黑名单** | `system_users` BCrypt 校验签发 12 小时 JWT，WebFlux 过滤器统一拦截 `/api/**`，登出将 token 写入 Redis 黑名单（TTL 为令牌剩余有效期）立即失效；前端 `auth.js` 透明注入 Bearer token，EventSource 兼容 `?token=` |
 | **统一 Web 控制台** | 左侧导航 + 实时仪表盘 + iframe 懒加载子页，一处进入全部功能 |
 
 ---
@@ -29,7 +30,7 @@
 | --- | --- |
 | 后端 | Java 21、Spring Boot 3.5.15、Spring WebFlux、Reactor |
 | AI | Spring AI 1.1.7、Spring AI Alibaba 1.1.2.0、ToolCallingManager |
-| 数据与工具 | MyBatis-Plus、MySQL 8、MinIO（S3 对象存储）、Apache Tika、MCP SDK、Jackson |
+| 数据与工具 | MyBatis-Plus、MySQL 8、Redis 7（短期记忆 + JWT 黑名单）、MinIO（S3 对象存储）、Apache Tika、MCP SDK、Hutool JWT/BCrypt、Jackson |
 | 向量检索 | Ollama（`bge-m3` 1024 维）、Spring AI `VectorStore` / Qdrant（HNSW + Cosine） |
 | 前端 | 原生 HTML / CSS / JavaScript、EventSource (SSE) |
 
@@ -182,6 +183,7 @@ mvn spring-boot:run
 | `GET /api/rag/storage/status` | 对象存储与向量库状态 |
 | `GET /api/rag/search?knowledgeId=1&query=...` | Top-K 相似度召回测试 |
 | `GET /api/rag/embedding-test`、`POST /api/rag/rebuild` | Embedding 自检与向量索引重建 |
+| `POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/get-info` | 登录签发 JWT、登出写 Redis 黑名单、当前用户 |
 | `GET/POST/DELETE /api/conversations` | 会话管理 |
 | `GET /api/conversations/{id}/messages` | 会话历史消息 |
 | `GET /api/tools` | 已注册 Java 工具 |
@@ -215,6 +217,7 @@ mvn spring-boot:run
 - **WebFlux 文件上传**： multipart 表单字段用 `@RequestPart`、文件用 `FilePart` + `DataBufferUtils.join()` 读取字节（`@RequestParam` 与 `MultipartFile` 在 WebFlux 中对二进制 part 会报 415）；删除文档时同步清理 Qdrant 向量与 MinIO 原件，解析失败则回滚数据库并删除已上传对象。
 - **多知识库隔离与混合重排**：`SearchRequest.filter()` 下推 `knowledge_id` 到 Qdrant payload，在向量层面精确隔离，避免跨库候选挤占 Top-K；召回后的 `DocumentReranker` 将语义相似度与词法命中分（数字/英文 1.6 倍权重，中文 2-gram）加权融合，改善金额、编号等精确条件类问题的引用排序。接口化后可直接替换为 Cross-Encoder 模型，`my-agent.rag.rerank.enabled=false` 可关闭做 A/B 对比。
 - **Redis 会话短期记忆**：`ChatHistoryCache` 以 `chat:history:<conversationId>` 缓存 JSON 消息列表（TTL 1 小时、最多 `maxContexts*2` 条），`saveMessage` 同步追加、`deleteConversation` 同步淘汰；Redis 抛 `DataAccessException` 时自动降级直读 MySQL，保证缓存故障不影响对话。
+- **JWT 鉴权**：`JwtAuthWebFilter` 拦截 `/api/**`（放开 `/api/health`、`/api/auth/login`、`/api/auth/status` 与静态页），校验签名、有效期和 Redis `blacklist:<token>` 后注入 `user-id`；`auth.js` 包装全局 `fetch` 自动附带 `Authorization`，包装 `EventSource` 自动追加 `?token=` 解决原生 SSE 无法自定义请求头的问题；密钥用 `JWT_SECRET` 环境变量注入。
 - **安全边界**：API 密钥通过 `spring.config.import` 从主目录外部文件加载；数据库密码由环境变量注入；`.gitignore` 已排除构建产物、IDE 配置与本地临时文件。
 
 ---

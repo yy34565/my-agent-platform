@@ -35,6 +35,12 @@ spring:
 my-agent:
   # 动态技能目录：往该目录丢 .md 文件即可热加载为 ToolCallback，无需重启服务
   skills-dir: D:/my-agent/skills
+  security:
+    jwt:
+      # 本地调试可临时改为 false 关闭鉴权；生产部署务必用 JWT_SECRET 覆盖默认密钥
+      enabled: true
+      secret: ${JWT_SECRET:my_agent_platform_jwt_secret_key_2026}
+      expiration-ms: 43200000   # 12 小时
   rag:
     # 向量库实现：qdrant（Docker 持久化）| simple（内存，无需 Docker）
     vector-store: qdrant
