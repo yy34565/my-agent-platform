@@ -1,0 +1,75 @@
+# 云端（腾讯云轻量 Ubuntu 22.04）基础设施编排
+# 所有端口只绑定 127.0.0.1，不对公网暴露；仅 Spring Boot 的 8081 对公网提供服务
+#
+# 启动：docker compose -f docker-compose.cloud.yml up -d
+# 查看：docker compose -f docker-compose.cloud.yml ps
+# 停止：docker compose -f docker-compose.cloud.yml down
+# 拉取 Embedding 模型：docker exec -it my-agent-ollama ollama pull bge-m3
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: my-agent-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:-123456}
+      MYSQL_DATABASE: my_agent
+      TZ: Asia/Shanghai
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+  redis:
+    image: redis:7-alpine
+    container_name: my-agent-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    container_name: my-agent-qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"   # REST API
+      - "127.0.0.1:6334:6334"   # gRPC（Java 客户端使用）
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: "6334"
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: my-agent-minio
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"   # S3 API
+      - "127.0.0.1:9001:9001"   # Web Console
+    volumes:
+      - minio_data:/data
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: my-agent-ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  mysql_data:
+  redis_data:
+  qdrant_storage:
+  minio_data:
+  ollama_data:
